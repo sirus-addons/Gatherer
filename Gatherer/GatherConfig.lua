@@ -58,8 +58,6 @@ local function getDefault(setting)
 	if (setting == "minimap.opacity")   then return 80      end
 	if (setting == "minimap.iconsize")  then return 12      end
 	if (setting == "minimap.distance")  then return 800     end
-	if (setting == "miniicon.angle")    then return 270     end
-	if (setting == "miniicon.distance") then return 10      end
 	if (setting == "fade.distance")     then return 500     end
 	if (setting == "fade.percent")      then return 20      end
 	if (setting == "track.circle")      then return true    end
@@ -155,6 +153,17 @@ local function getUserProfile()
 	return SETTINGS["profile."..profileName]
 end
 
+function GetMiniIconDB()
+	local profile = getUserProfile()
+	local db = profile["miniicon"]
+	if (not db) then
+		db = { minimapPos = (90 - (profile["miniicon.angle"] or 270)) % 360, hide = (profile["miniicon.enable"] == false) }
+		profile["miniicon"] = db
+		profile["miniicon.angle"], profile["miniicon.enable"], profile["miniicon.distance"] = nil, nil, nil
+	end
+	return db
+end
+
 local function cleanse( source )
 	for k in pairs(source) do
 		source[k] = nil
@@ -239,6 +248,10 @@ local function setter(setting, value)
 			end
 		end
 
+	elseif (setting == "miniicon.angle") then
+		GetMiniIconDB().minimapPos = value
+	elseif (setting == "miniicon.enable") then
+		GetMiniIconDB().hide = not value
 	else
 		local db = getUserProfile()
 		db[setting] = value
@@ -309,6 +322,8 @@ local function getter(setting)
 			{ "Yellow", _trL("Yellow") },
 		}
 	end
+	if (setting == "miniicon.angle") then return GetMiniIconDB().minimapPos end
+	if (setting == "miniicon.enable") then return not GetMiniIconDB().hide end
 	local db = activeProfile or getUserProfile()
 	activeProfile = db
 	local value = db[setting]
@@ -370,6 +385,7 @@ DisplayFilter_MiniMap = makeDisplayFilter("minimap")
 function ShowOptions()
 	MakeGuiConfig()
 	Gatherer.Report.Hide()
+	Gui:Refresh()
 	Gui:Show()
 end
 
@@ -476,7 +492,6 @@ function MakeGuiConfig()
 	gui:AddControl(id, "Slider",     0, 2, "minimap.distance", 100, 5000, 50, _trL("Distance: %d yards"))
 	gui:AddControl(id, "Checkbox",   0, 1, "miniicon.enable", _trL("Display Minimap button"))
 	gui:AddControl(id, "Slider",     0, 2, "miniicon.angle", 0, 360, 1, _trL("Button angle: %d"))
-	gui:AddControl(id, "Slider",     0, 2, "miniicon.distance", -80, 80, 1, _trL("Distance: %d"))
 	gui:AddControl(id, "Checkbox",   0, 1, "minimap.tooltip.enable", _trL("Display tooltips"))
 	gui:AddControl(id, "Checkbox",   0, 2, "minimap.tooltip.count", _trL("Display harvest counts"))
 	gui:AddControl(id, "Checkbox",   0, 2, "minimap.tooltip.source", _trL("Display note source"))
