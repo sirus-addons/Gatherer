@@ -4,10 +4,10 @@
 ## Title-frFR: Gatherer
 ## Title-deDE: Gatherer
 ## 
-## Notes: |@Version: 2@|Gatherer, displays stuff you gather in your minimap and world map
-## Notes-frFR: |@Version: 2@|Gatherer, affiche les objets recoltes dans la minicarte et la carte du monde
-## Notes-deDE: |@Version: 2@|Gatherer, zeigt gesammelte Krauter und Erze auf der Minikarte und Weltkarte an
-## Notes-ruRU: |@Version: 2@|Gatherer, отображает собранное на миникарте и карте мира
+## Notes: |@Version: 3@|Gatherer, displays stuff you gather in your minimap and world map
+## Notes-frFR: |@Version: 3@|Gatherer, affiche les objets recoltes dans la minicarte et la carte du monde
+## Notes-deDE: |@Version: 3@|Gatherer, zeigt gesammelte Krauter und Erze auf der Minikarte und Weltkarte an
+## Notes-ruRU: |@Version: 3@|Gatherer, отображает собранное на миникарте и карте мира
 ## 
 ## Version: 3.1.15
 ## Author: Norganna

@@ -408,7 +408,7 @@ function MakeGuiConfig()
 
 	local id, last
 	local Configator = LibStub:GetLibrary("Configator")
-	local gui = Configator:Create(setter, getter)
+	local gui = Configator:Create(setter, getter, 1000)
 	Gui = gui
 
 	gui:AddCat( _trL("Core Options"), nil, false, true)
