@@ -1,4 +1,4 @@
-<Ui xsi:schemaLocation="http://www.blizzard.com/wow/ui/">
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
 <!--
 	Enchantrix:Barker Addon for World of Warcraft(tm).
 	Version: 3.1.13 (<%codename%>)
@@ -102,7 +102,7 @@
 				self.decrButton = getglobal(self:GetName().."ScrollLeftButton")
 			</OnLoad>
 			<OnValueChanged>
-				self:GetParent():ScrollToCoords(arg1, nil);
+				self:GetParent():ScrollToCoords(value, nil);
 			</OnValueChanged>
 		</Scripts>
 		<ThumbTexture name="$parentThumbTexture" inherits="PanelScrollerScrollBarButton" file="Interface\Buttons\UI-ScrollBar-Knob">
@@ -145,7 +145,7 @@
 				self.decrButton = getglobal(self:GetName().."ScrollDownButton")
 			</OnLoad>
 			<OnValueChanged>
-				self:GetParent():ScrollToCoords(nil, arg1);
+				self:GetParent():ScrollToCoords(nil, value);
 			</OnValueChanged>
 		</Scripts>
 		<ThumbTexture name="$parentThumbTexture" inherits="PanelScrollerScrollBarButton" file="Interface\Buttons\UI-ScrollBar-Knob">
@@ -193,7 +193,7 @@
 				self:Update()
 			</OnVerticalScroll>
 			<OnMouseWheel>
-				self:MouseScroll(arg1);
+				self:MouseScroll(delta);
 			</OnMouseWheel>
 		</Scripts>
 	</ScrollFrame>

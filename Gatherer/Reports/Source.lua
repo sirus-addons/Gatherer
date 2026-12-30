@@ -17,7 +17,7 @@ local function findSource(source, ...)
 end
 
 local function filterFunction(parameter, continent, zone, nodeid, index, x,y, count, harvest, inspect, source, gtype)
-	if (findSource(parameter:lower(), strsplit(",", source:lower())) ~= false) then return true end
+	if (findSource(utf8.lower(parameter), strsplit(",", utf8.lower(source))) ~= false) then return true end
 	return false
 end
 

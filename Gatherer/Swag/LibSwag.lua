@@ -45,7 +45,7 @@ They will both be called with the following parameters:
 
 ]]
 
-local myVersion = 0200
+local myVersion = 0201
 
 -- Check versioning to see if we need to upgrade the existing library
 local create = false
@@ -67,6 +67,7 @@ if (create or update) then
 			LibSwag.Loot()
 		elseif ((event == "UNIT_SPELLCAST_SUCCEEDED") or
 				(event == "UNIT_SPELLCAST_FAILED") or
+			(event == "UNIT_SPELLCAST_FAILED_QUIET") or
 				(event == "UNIT_SPELLCAST_INTERRUPTED") or
 				(event == "UNIT_SPELLCAST_SENT")) then
 			LibSwag.Spell(event, ...)
@@ -107,44 +108,46 @@ if (create or update) then
 	end
 
 	-- Tracks spell events to determine loot sequences
-	local isCasting = false
-	function myLib.Spell(event, caster, spell, rank, target)
-		if (caster ~= "player") then return end
-		if (target == "") then target = nil end
-		if (not LibSwag.tracker) then LibSwag.tracker = {} end
-
-		if (event == "UNIT_SPELLCAST_SENT") then
-			if ( myLib.lootSpells[spell] ) then
-				LibSwag.SetTooltip()
-				LibSwag.tracker.spell = spell or "Opening"
-				LibSwag.tracker.start = GetTime()
-				LibSwag.tracker.tooltip = target and {tip=target, time=GetTime()} or LibSwag.GetLastTip()
-				isCasting = true
-			end
-		elseif (event == "UNIT_SPELLCAST_SUCCEEDED") then
-			if (LibSwag.tracker.spell == spell) then
-				LibSwag.tracker.ended = GetTime()
-			end
-			isCasting = false
-		elseif ((event == "UNIT_SPELLCAST_INTERRUPTED") or (event == "UNIT_SPELLCAST_FAILED")) then
-			if ( isCasting ) then
-				local ltype = LibSwag.lootSpells[LibSwag.tracker.spell]
-				if (ltype) then
-					for i, callback in pairs(LibSwag.callbacks) do
-						if (callback.castHook) then
-							callback.castHook(ltype, nil, nil, LibSwag.tracker.tooltip)
-						end
-					end
+	function myLib.Spell(event, caster, spell, rank, target, castID)
+		if caster ~= "player" or not myLib.lootSpells[spell] then return end
+		if event == "UNIT_SPELLCAST_SENT" then
+			if type(target) ~= "string" or target == "" then target = nil end
+			LibSwag.SetTooltip()
+			LibSwag.tracker = {
+				spell = spell, castID = castID, start = GetTime(),
+				tooltip = target and { tip = target, time = GetTime() } or LibSwag.GetLastTip(),
+			}
+			return
+		end
+		local cast = LibSwag.tracker
+		if not cast or cast.spell ~= spell or cast.ended then return end
+		if cast.castID and target and cast.castID ~= target then return end
+		if event == "UNIT_SPELLCAST_SUCCEEDED" then
+			cast.ended = GetTime()
+		else
+			LibSwag.tracker = nil
+			for _, callback in pairs(LibSwag.callbacks) do
+				if callback.castHook then
+					callback.castHook(myLib.lootSpells[spell], nil, nil, cast.tooltip)
 				end
 			end
-			isCasting = false
-			-- Spell failed, cancel the tracking
-			LibSwag.tracker.spell = nil
-			LibSwag.tracker.tooltip = nil
 		end
 	end
 
 	-- Records the loot that just happened and calls the hooked callbacks
+	local function coinValue(text, template)
+		local forms = template:match("|4([^;]+);")
+		local pattern = template:gsub("%%d", "(%%d+)")
+		if forms then
+			for word in forms:gmatch("[^:]+") do
+				local value = text:match((pattern:gsub("|4[^;]+;", word)))
+				if value then return tonumber(value) end
+			end
+			return 0
+		end
+		return tonumber(text:match(pattern)) or 0
+	end
+
 	function myLib.RecordLoot(ltype, method)
 		local loot = {}
 		local coin = 0
@@ -152,15 +155,10 @@ if (create or update) then
 		for i = 1, count do
 			local lIcon, lName, lQuantity, lQuality = GetLootSlotInfo(i)
 			local lLink = GetLootSlotLink(i)
-			if (not lLink and LootSlotIsCoin(i)) then
-				local i,j,val
-				i,j, val = string.find(lName, COPPER_AMOUNT:gsub("%%d", "(%%d+)", 1))
-				if (i) then coin = coin + val end
-				i,j, val = string.find(lName, SILVER_AMOUNT:gsub("%%d", "(%%d+)", 1))
-				if (i) then coin = coin + (val*100) end
-				i,j, val = string.find(lName, GOLD_AMOUNT:gsub("%%d", "(%%d+)", 1))
-				if (i) then coin = coin + (val*10000) end
-			else
+			local slotType = GetLootSlotType(i)
+			if slotType == LOOT_SLOT_MONEY and lName then
+				coin = coin + coinValue(lName, COPPER_AMOUNT) + 100 * coinValue(lName, SILVER_AMOUNT) + 10000 * coinValue(lName, GOLD_AMOUNT)
+			elseif slotType == LOOT_SLOT_ITEM and lLink then
 				table.insert(loot, { link = lLink, name = lName, count = lQuantity })
 			end
 		end
@@ -185,8 +183,10 @@ if (create or update) then
 			local lastSpell = LibSwag.tracker.spell
 			spell = LibSwag.lootSpells[lastSpell]
 		end
-		if (spell) then
-			return myLib.RecordLoot(spell, LibSwag.tracker.tooltip)
+		if spell then
+			local tip = LibSwag.tracker.tooltip
+			LibSwag.tracker = nil
+			return myLib.RecordLoot(spell, tip)
 		end
 
 	end
@@ -205,23 +205,14 @@ if (create or update) then
 		local now = GetTime()
 
 	    -- Get the original text from the tooltip
-		local text = GameTooltipTextLeft1:GetText()
-		if (not text) then text = newtext end
+		if not line and not GameTooltip:IsShown() then return end
+		local text = newtext or GameTooltipTextLeft1:GetText()
+		if type(text) ~= "string" or text == "" then return end
 
-		-- Check to see if we have just recorded this tip
-		if (LibSwag.lastTipTime and text ~= LibSwag.lastTipText) then
-			local delta = now - LibSwag.lastTipTime
-			if (delta < 0.8) then
-				--log("SetTooltip", N_INFO, "Discard Tooltip", "Discarding tooltip because we have one that's only ", delta, "seconds old")
-				return
-			end
-		end
-
-		-- We're not interested in unit tooltips or any interface tips
 		local mouseover = UnitName("mouseover")
 		if ((not mouseover or mouseover:find(UNKNOWN)) and GetMouseFocus() == WorldFrame) then
 			LibSwag.lastTipText = text
-			LibSwag.lastTipTime = GetTime()
+			LibSwag.lastTipTime = now
 			--log("SetTooltip", N_INFO, "Tooltup Text + Time", "Found usable tooltip text =", text, " and time =", LibSwag.lastTipTime)
 		else
 			--log("SetTooltip", N_INFO, "Not interested", "Current mouseover is not a doodad. UnitName =", UnitName("mouseover"), " and focus =", (GetMouseFocus() and GetMouseFocus():GetName() or "nil"))
@@ -233,7 +224,7 @@ if (create or update) then
 		-- set more than 10 seconds ago, then discard it.
 		local delta = 0
 		if (LibSwag.lastTipTime) then delta = GetTime() - LibSwag.lastTipTime end
-		if (not LibSwag.lastTipTime or delta > 10) then
+		if (not LibSwag.lastTipTime or delta > 1) then
 			--log("GetLastTip", N_INFO, "Remove Last Tooltip", "Removing ancient tooltip data: text = ", LibSwag.lastTipText, "age =", delta)
 			LibSwag.lastTipTime = nil
 			LibSwag.lastTipText = nil
@@ -293,6 +284,7 @@ if (create or update) then
 	LibSwag.RegEvent("UNIT_SPELLCAST_SUCCEEDED")
 	LibSwag.RegEvent("UNIT_SPELLCAST_INTERRUPTED")
 	LibSwag.RegEvent("UNIT_SPELLCAST_FAILED")
+	LibSwag.RegEvent("UNIT_SPELLCAST_FAILED_QUIET")
 	LibSwag.RegEvent("UPDATE_MOUSEOVER_UNIT")
 	LibSwag.RegEvent("CURSOR_UPDATE")
 end

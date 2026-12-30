@@ -51,7 +51,12 @@ end
 
 function Gatherer.Event.OnLoad()
 	local hookFunc = function( ... ) Gatherer.Event.OnSwag(...) end
-	LibSwag.RegisterHook("Gatherer", hookFunc, hookFunc)
+	LibSwag.RegisterHook("Gatherer", hookFunc)
+	for _, prefix in ipairs({ "GathX", "Gatherer" }) do
+		if not IsAddonMessagePrefixRegistered(prefix) then
+			RegisterAddonMessagePrefix(prefix)
+		end
+	end
 	
 	Gatherer.Config.Load()
 	Gatherer.DropRates.Load()
@@ -88,6 +93,7 @@ function Gatherer.Event.OnEvent( event, ... )
 		end
 	
 	elseif ( event == "PLAYER_LOGIN" ) then
+		Gatherer.Util.UpdateTrackingState()
 		Gatherer.Util.GetSkills()
 		Gatherer.Plugins.LoadPluginData()
 	
@@ -105,6 +111,7 @@ function Gatherer.Event.OnEvent( event, ... )
 		Gatherer.Util.QueueSkillCheck()
 	
 	elseif ( event == "MINIMAP_UPDATE_TRACKING" ) then
+		Gatherer.Util.UpdateTrackingState()
 		Gatherer.MiniNotes.ForceUpdate()
 		Gatherer.MapNotes.Invalidate()
 		Gatherer.MapNotes.MapDraw()
@@ -121,7 +128,8 @@ function Gatherer.Event.OnEvent( event, ... )
 		Gatherer.MiniNotes.Show()
 	
 	elseif ( event == "UI_ERROR_MESSAGE" ) then
-		local msg =  select(1, ...)
+		local msg, text = ...
+		if type(msg) == "number" then msg = text end
 		local skill = Gatherer.Util.ParseFormattedMessage(ERR_USE_LOCKED_WITH_ITEM_S, msg)
 		if not ( skill ) then
 			skill = Gatherer.Util.ParseFormattedMessage(ERR_USE_LOCKED_WITH_SPELL_KNOWN_SI, msg)
@@ -133,7 +141,7 @@ function Gatherer.Event.OnEvent( event, ... )
 			if not ( tooltip and GameTooltip:IsShown() and (GetTime() - tooltip.time) < 1 ) then return end
 			local tip = tooltip.tip
 
-			local objId = Gatherer.Nodes.Names[tip]
+			local objId = Gatherer.Util.GetNodeID(tip)
 			if ( objId ) then
 				local gType = Gatherer.Nodes.Objects[objId]
 				Gatherer.Api.AddGather(objId, gType, tip, "REQUIRE", 0, {}, false)
@@ -146,7 +154,7 @@ function Gatherer.Event.OnSwag(lootType, lootTable, coinAmount, extraData)
 	local node = "Unknown"
 	if (extraData and extraData.tip) then node = extraData.tip end
 	
-	local object = Gatherer.Nodes.Names[node]
+	local object = Gatherer.Util.GetNodeID(node)
 	if (not object) then return end
 	
 	local objectType = Gatherer.Nodes.Objects[object]

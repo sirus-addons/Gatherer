@@ -105,6 +105,9 @@ frame:SetScript("OnShow", function(self)
 	public.NeedsUpdate()
 end)
 frame:SetScript("OnHide", function()
+	Gatherer.Comm.CancelTransfer()
+	private.sendingTo, private.recvFrom, private.offered = nil, nil, nil
+	private.queue = {}
 	private.results.data = {}
 	private.results.size = 0
 end)
@@ -358,10 +361,16 @@ StaticPopupDialogs["GATHERER_REPORT_TRANSMIT"] = {
 };
 
 function public.ConfirmNodeTransmit(who, howmany)
-	howmany = tonumber(howmany) or 0
-	if (who and howmany > 0) then
-		SendAddonMessage("Gatherer", ("SENDNODES:OFFER:%d"):format(howmany), "WHISPER", who)
-		private.sendingTo = who:lower()
+	if not (who and who ~= "" and public.IsOpen()) then return end
+	local list = {}
+	for sig, point in pairs(private.results.mark) do
+		list[#list + 1] = sig..":"..point
+	end
+	if #list > 0 and #list == tonumber(howmany) then
+		private.sendingTo = Gatherer.Comm.PlayerKey(who)
+		private.offered = list
+		private.expires = GetTime() + 60
+		SendAddonMessage("Gatherer", ("SENDNODES:OFFER:%d"):format(#list), "WHISPER", who)
 	end
 end
 
@@ -441,6 +450,7 @@ function public.ConfirmNodeDeletes()
 		Gatherer.Storage.RemoveNode(unpack(deleteList[i]))
 	end
 	Gatherer.MiniNotes.ForceUpdate()
+	Gatherer.MapNotes.MapDraw()
 end
 
 frame.Actions.DeleteSelected = CreateFrame("Button", "", frame.Actions, "OptionsButtonTemplate")
@@ -514,7 +524,7 @@ function private.UpdateResults()
 			result.Highlight:Hide()
 		else
 			local c,z,n,i,x,y,_,_,_,s,g = unpack(private.results.data[pos])
-			local d = Astrolabe:ComputeDistance(c,z,x,y, pc,pz,px,py)
+			local d = pc and Astrolabe:ComputeDistance(c,z,x,y, pc,pz,px,py)
 			local t = Gatherer.Util.GetNodeTexture(n)
 			result.Type:SetText(Gatherer.Util.GetNodeName(n))
 			result.Region:SetText(Gatherer.Util.ZoneNames[c][z])
@@ -654,16 +664,13 @@ private.queue = {}
 function public.SendFeedback(who, action, result)
 	if not who then return end
 
-	if (private.sendingTo and who:lower() == private.sendingTo) then
+	if (private.sendingTo and Gatherer.Comm.PlayerKey(who) == private.sendingTo) then
 		if (action == "PROMPT") then
 			setStatus(_tr("Asking..."))
-		elseif (action == "ACCEPT") then
+		elseif action == "ACCEPT" and private.offered and GetTime() <= private.expires then
 			setStatus(_tr("Sending..."))
-			local list = {}
-			for sig, data in pairs(private.results.mark) do
-				table.insert(list, sig..":"..data)
-			end
-			table.insert(private.queue, { to = who, list = list, pos = 1 })
+			table.insert(private.queue, { to = who, list = private.offered, pos = 1 })
+			private.offered = nil
 		elseif (action == "REJECT") then
 			setStatus(_tr("Rejected!"))
 		elseif (action == "TIMEOUT") then
@@ -679,11 +686,15 @@ function public.SendFeedback(who, action, result)
 				private.queue[1].paused = nil
 			end
 		end
+		if action == "REJECT" or action == "TIMEOUT" or action == "BUSY" or action == "CLOSED" or action == "COMPLETE" then
+			private.sendingTo, private.offered = nil, nil
+		end
 	end
-	if (private.recvFrom and who:lower() == private.recvFrom:lower()) then
+	if private.recvFrom and Gatherer.Comm.PlayerKey(who) == Gatherer.Comm.PlayerKey(private.recvFrom) then
 		if (action == "RECV") then
-			setStatus(_tr("Received ")..private.recvCount, true)
 			private.recvCount = private.recvCount + 1
+			setStatus(_tr("Received ")..private.recvCount, true)
+			return
 		elseif (action == "DONE") then
 			setStatus(_tr("Finished ")..private.recvCount)
 			private.recvFrom = nil
@@ -717,7 +728,7 @@ function private.SendNodes()
 		end
 		local size = #(q.list)
 		local start = q.pos
-		local limit = math.min(size,start+THROTTLE_COUNT)
+		local limit = math.min(size, start + THROTTLE_COUNT - 1)
 		for pos=start, limit do
 			local c,z,n,i,x,y = resolveMark(strsplit(":", q.list[pos]))
 			if (c) then
@@ -725,7 +736,7 @@ function private.SendNodes()
 				local sendMessage = strjoin(";", n, c, t, x, y, "")
 				SendAddonMessage("GathX", sendMessage, "WHISPER", who)
 			end
-			setStatus(_tr("Sent ")..(pos-1), true)
+			setStatus(_tr("Sent ")..pos, true)
 			q.pos = pos + 1
 		end
 		if (limit == size) then
@@ -738,4 +749,4 @@ function private.SendNodes()
 	end
 end
 
-C_Timer:NewTicker(THROTTLE_RATE, private.SendNodes)
+C_Timer.NewTicker(THROTTLE_RATE, private.SendNodes)

@@ -28,7 +28,7 @@
 
 Gatherer.Var.Version="3.1.15"
 
-Gatherer.AstrolabeVersion = "Astrolabe-0.4-Sirus"
+Gatherer.AstrolabeVersion = "Gatherer-Astrolabe-0.4"
 
 Gatherer.Var.NoteUpdateInterval = 0.1
 Gatherer.Var.NoteCheckInterval = 5.0

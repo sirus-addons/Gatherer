@@ -31,10 +31,20 @@ local dbVersion = 2
 function Gatherer.DropRates.Load()
 	local data = Gatherer_DropRates
 	
-	if ( type(data) ~= "table" or dbVersion ~= data.dbVersion ) then
+	if type(data) ~= "table" then
 		data = { dbVersion = dbVersion }
+	elseif data.dbVersion == 4 then
+		local zones = {}
+		for key, records in pairs(data) do
+			if type(records) == "table" then zones[key] = records end
+		end
+		data = { dbVersion = dbVersion, [0] = zones }
+	elseif data.dbVersion == 3 then
+		data.dbVersion = dbVersion
+	elseif data.dbVersion ~= dbVersion then
+		data = { dbVersion = dbVersion, previous = data }
 	end
-	
+
 	Gatherer.DropRates.Data = data
 end
 
@@ -78,8 +88,8 @@ local function GetDropsTable( objectId )
 		tempData[k] = nil
 	end
 	tempData.total = 0
-	for _, zones in pairs(data) do
-		if ( type(zones) == "table" ) then
+	for continent, zones in pairs(data) do
+		if type(continent) == "number" and type(zones) == "table" then
 			for _, nodes in pairs(zones) do
 				for id, node in pairs(nodes) do
 					if ( objectId == id ) then

@@ -45,6 +45,7 @@ function LoadPluginData()
 			local name, title, notes = GetAddOnInfo(i)
 			name = name:lower()
 			Data[name] = {
+				index = i,
 				tabName = tabName,
 				name = name,
 				title = title,
@@ -77,10 +78,16 @@ function RegisterPlugin( name, settingDefaults, makeConfig, configUpdate )
 	end
 end
 
-function LoadPlugin( name )
+function LoadPlugin( name, enable )
 	name = name:lower()
 	if ( Data[name] and not Registrations[name] ) then
-		EnableAddOn(name)
-		LoadAddOn(name)
+		local index = Data[name].index
+		local unitName = UnitName("player")
+		if not unitName then return end
+		if GetAddOnEnableState(unitName, index) == 0 then
+			if not enable then return end
+			EnableAddOn(index, unitName)
+		end
+		LoadAddOn(index)
 	end
 end

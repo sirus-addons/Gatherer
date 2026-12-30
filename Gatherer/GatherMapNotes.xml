@@ -31,9 +31,7 @@
 	<Frame name="GathererMapOverlayTemplate" hidden="true" virtual="true" setAllPoints="true">
 		<Scripts>
 			<OnLoad>
-				this:SetFrameLevel(this:GetParent():GetFrameLevel())
-				self:SetWidth(WorldMapButton:GetWidth())
-				self:SetHeight(WorldMapButton:GetHeight())
+				self:SetFrameLevel(self:GetParent():GetFrameLevel())
 			</OnLoad>
 			<OnHide>
 				Gatherer.MapNotes.MapOverlayFrame_OnHide(self)
@@ -49,7 +47,7 @@
 		</Anchors>
 		<Scripts>
 			<OnLoad>
-				this:SetFrameLevel(this:GetParent():GetFrameLevel() + 1)
+				self:SetFrameLevel(self:GetParent():GetFrameLevel() + 1)
 			</OnLoad>
 			<OnEnter>
 				Gatherer.MapNotes.MapNoteOnEnter(self)
@@ -57,19 +55,19 @@
 			<OnLeave>
 				GathererWorldMapTooltip:Hide()
 			</OnLeave>
-			<OnMouseUp>
-				WorldMapButton_OnClick(WorldMapButton, button)
-			</OnMouseUp>
 		</Scripts>
 		<Layers>
 			<Layer level="ARTWORK">
-				<Texture name="$parentTexture" file="Interface\AddOns\Gatherer\Original\Test"/>
+				<Texture name="$parentTexture" setAllPoints="true"/>
 			</Layer>
 		</Layers>
 	</Button>
 	
-	<Frame name="GathererMapOverlayParent" inherits="GathererMapOverlayTemplate" parent="WorldMapButton">
+	<Frame name="GathererMapOverlayParent" inherits="GathererMapOverlayTemplate" parent="WorldMapFrame">
 		<Scripts>
+			<OnLoad>
+				Gatherer.MapNotes.Attach(self)
+			</OnLoad>
 			<OnShow>
 				Gatherer.MapNotes.MapDraw()
 			</OnShow>
@@ -80,16 +78,11 @@
 		<Size>
 			<AbsDimension x="100" y="25"/>
 		</Size>
-		<Anchors>
-			<Anchor point="BOTTOM" relativeTo="WorldMapPositioningGuide" relativePoint="BOTTOM">
-				<Offset>
-					<AbsDimension x="0" y="5"/>
-				</Offset>
-			</Anchor>
-		</Anchors>
 		<Scripts>
 			<OnLoad>
 				self:SetScale(0.8)
+				self:SetPoint("BOTTOM", WorldMapFrame.ScrollContainer, "BOTTOM", 0, 5)
+				self:SetFrameLevel(WorldMapFrame.ScrollContainer:GetFrameLevel() + 50)
 			</OnLoad>
 			<OnClick>
 				Gatherer.MapNotes.ToggleDisplay()

@@ -131,7 +131,7 @@ local function vals()
 	return continents
 end
 
-frame.selectbox = CreateFrame("Frame", "GathererNodeSearchBox", frame)
+frame.selectbox = CreateFrame("Frame", nil, frame)
 frame.selectbox.box = SelectBox:Create("GathererNodeSearchBox", frame.selectbox, 120, private.ChangeControls, vals, "default")
 frame.selectbox.box:SetPoint("TOPLEFT", frame, "TOPLEFT", 180,-56)
 frame.selectbox.box:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", 0,-90)
@@ -180,10 +180,8 @@ function private.startSearch(start, finish, name)
 	else
 		start, finish = frame.SelectBoxSetting[2], frame.SelectBoxSetting[2]
 	end
-	for text, gatherName in pairs(Gatherer.Nodes.Names) do
-		if text:lower():find(name:lower(), 1, true) then
-			private.getZonesWithNodes(start, finish, gatherName)
-		end
+	for gatherName in pairs(Gatherer.Util.FindNodes(name)) do
+		private.getZonesWithNodes(start, finish, gatherName)
 	end
 	private.nodesByPercent()
 end

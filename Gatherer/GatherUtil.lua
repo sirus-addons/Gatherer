@@ -34,6 +34,7 @@ function Gatherer.Util.BreakLink(link)
 
 	if (type(link) ~= 'string') then return end
 	local i,j, item, name = string.find(link, "|H(.-)|h[[](.-)[]]|h")
+	if not item then return end
 	local itype, id, enchant, slot1,slot2,slot3,slot4, random, uniq = strsplit(":", item)
 	
 	if (random == nil) then
@@ -66,64 +67,20 @@ for gatherType, key in pairs({ HERB = "TRADE_HERBALISM", MINE = "TRADE_MINING" }
 	end
 end
 
-local function ReadSkillRanks()
-	local ranks = {}
-	for i = 1, GetNumSkillLines() do
-		local skillName, header, _, skillRank = GetSkillLineInfo(i)
-		local gatherType = not header and skillTypes[skillName]
-		if ( gatherType and not ranks[gatherType] ) then
-			ranks[gatherType] = skillRank
-		end
-	end
-	for _, gatherType in pairs(skillTypes) do
-		if not ( ranks[gatherType] ) then
-			return ranks, false
-		end
-	end
-	return ranks, true
-end
-
-local checkingSkills = false
-local expandedLineCount
-local nextExpandTime = 0
+local skillLines = { [182] = "HERB", [186] = "MINE" }
 
 function Gatherer.Util.GetSkills()
-	if ( checkingSkills ) then return end
-	checkingSkills = true
-
-	local ranks, complete = ReadSkillRanks()
-	local numLines = GetNumSkillLines()
-	if not ( complete or numLines == expandedLineCount ) then
-		local collapsed = {}
-		for i = 1, numLines do
-			local skillName, header, isExpanded = GetSkillLineInfo(i)
-			if ( header and not isExpanded ) then
-				collapsed[skillName] = true
-			end
-		end
-		if not ( next(collapsed) ) then
-			complete = true
-		elseif ( GetTime() >= nextExpandTime ) then
-			nextExpandTime = GetTime() + 5
-			expandedLineCount = numLines
-			ExpandSkillHeader(0)
-			ranks = ReadSkillRanks()
-			for i = GetNumSkillLines(), 1, -1 do
-				local skillName, header = GetSkillLineInfo(i)
-				if ( header and collapsed[skillName] ) then
-					CollapseSkillHeader(i)
-				end
-			end
-			complete = true
+	local ranks = {}
+	for _, profession in pairs({ GetProfessions() }) do
+		local name, _, rank, _, _, _, skillLine, bonus = GetProfessionInfo(profession)
+		local gatherType = skillLines[skillLine] or skillTypes[name]
+		if gatherType and rank then
+			ranks[gatherType] = rank + (bonus or 0)
 		end
 	end
-
-	for _, gatherType in pairs(skillTypes) do
-		if ( complete or ranks[gatherType] ) then
-			Gatherer.Var.Skills[gatherType] = ranks[gatherType]
-		end
-	end
-	checkingSkills = false
+	Gatherer.Var.Skills.HERB = ranks.HERB
+	Gatherer.Var.Skills.MINE = ranks.MINE
+	Gatherer.MiniNotes.ForceUpdate()
 	Gatherer.MapNotes.Invalidate()
 	Gatherer.MapNotes.MapDraw()
 end
@@ -137,31 +94,89 @@ function Gatherer.Util.QueueSkillCheck()
 	pendingSkillCheck = C_Timer.NewTimer(1, Gatherer.Util.GetSkills)
 end
 
-local function GetTrackingMode()
-	return Gatherer.Constants.TrackingTextures[GetTrackingTexture()]
+local trackingModes = {}
+local function TextureName(texture)
+	return type(texture) == "string" and strlower(texture:match("[^/\\]+$") or "") or texture
+end
+
+function Gatherer.Util.UpdateTrackingState()
+	wipe(trackingModes)
+	for i = 1, GetNumTrackingTypes() do
+		local _, texture, active = GetTrackingInfo(i)
+		if active and active ~= 0 and texture then
+			for icon, mode in pairs(Gatherer.Constants.TrackingTextures) do
+				if TextureName(texture) == TextureName(icon) then
+					trackingModes[mode] = true
+				end
+			end
+		end
+	end
 end
 
 function Gatherer.Util.IsNodeTracked( nodeId )
-	local trackingMode = GetTrackingMode()
-	if not ( trackingMode ) then
-		return false
-	end
-	
 	local trackType = Gatherer.Nodes.Objects[nodeId]
 	
 	local category = Gatherer.Categories.ObjectCategories[nodeId]
 	trackType = Gatherer.Constants.TrackingOverrides[category] or trackType
 	
-	return (trackingMode == trackType)
+	return trackingModes[trackType] or false
 end
 
 
+local function NormalizeName(text)
+	text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):match("^[^\r\n]*")
+	return (utf8.lower(strtrim(text)):gsub("ё", "е"))
+end
+
+local nodeIDs = {}
 local nodeNames = {}
 for name, objid in pairs(Gatherer.Nodes.Names) do
 	nodeNames[objid] = name
+	nodeIDs[NormalizeName(name)] = objid
 end
+
+if GetLocale() == "ruRU" then
+	for name, objid in pairs({
+		["Ароматитовая жила"] = 1610,
+		["Драконьи зубы"] = 2044,
+		["Печаль-трава"] = 176587,
+		["Окованный железом большой сундук"] = 74447,
+		["Окованный мифрилом большой сундук"] = 131978,
+		["Ящик с припасами Орды"] = 142191,
+		["Сундучок Алого ордена"] = 179498,
+		["Частичка Вечного льда"] = 193997,
+	}) do
+		nodeIDs[NormalizeName(name)] = objid
+	end
+end
+
+function Gatherer.Util.GetNodeID(text)
+	if type(text) ~= "string" then return end
+	local id = Gatherer.Nodes.Names[text] or nodeIDs[NormalizeName(text)]
+	return Gatherer.Nodes.ReMappings[id] or id
+end
+
 function Gatherer.Util.GetNodeName(objectID)
 	return Gatherer.Categories.CategoryNames[objectID] or nodeNames[objectID] or ("Unknown: "..objectID)
+end
+
+local lastQuery, matches
+function Gatherer.Util.FindNodes(query)
+	if query ~= lastQuery then
+		lastQuery, matches = query, {}
+		local search = NormalizeName(query)
+		for name, id in pairs(nodeIDs) do
+			if name:find(search, 1, true) then
+				matches[Gatherer.Nodes.ReMappings[id] or id] = true
+			end
+		end
+		for id, name in pairs(Gatherer.Categories.CategoryNames) do
+			if Gatherer.Nodes.Objects[id] and NormalizeName(name):find(search, 1, true) then
+				matches[id] = true
+			end
+		end
+	end
+	return matches
 end
 
 local parseStrings = {}
@@ -187,6 +202,8 @@ local function replaceAllBut( char )
 end
 
 function Gatherer.Util.ParseFormattedMessage(format, message)
+	if not format or type(message) ~= "string" then return end
+	format = format:gsub("|3%-%d+%((%%s)%)", "%1")
 	local parser = parseStrings[format]
 	if not ( parser ) then
 		parser = string.gsub(format, "([%p])", replaceAllBut)
@@ -246,75 +263,14 @@ function Gatherer.Util.GetNodeTexture( nodeID )
 	return texture, trimmedTextures[nodeID] or false
 end
 
-Gatherer.Util.ZoneNames = {GetMapContinents()}
-for index, cname in pairs(Gatherer.Util.ZoneNames) do
-	local zones = {GetMapZones(index)}
-	Gatherer.Util.ZoneNames[index] = zones
-	for index, name in ipairs(zones) do
-		zones[name] = index
-	end
-	zones[0] = cname
-end
-
-local function FindZoneByName( zoneName )
-	for continent, zones in pairs(Gatherer.Util.ZoneNames) do
-		local zone = zones[zoneName]
-		if ( zone ) then
-			return continent, zone
-		end
-	end
-end
-
-local GetAreaNameByID = C_Map and C_Map.GetAreaNameByID
-for continent, info in pairs({
-	[12] = { name = "Sirus", { 919, "Остров Погоды" }, { 907, "Остров Форбс" } },
-	[13] = { name = "Sirus (Гилнеас)", { 909, "Серебряный бор (Гилнеас)" } },
-}) do
-	if not ( Gatherer.Util.ZoneNames[continent] ) then
-		local zones = { [0] = info.name }
-		Gatherer.Util.ZoneNames[continent] = zones
-		for index, area in ipairs(info) do
-			local zoneName = GetAreaNameByID and GetAreaNameByID(area[1])
-			if ( not zoneName or zoneName == "" or FindZoneByName(zoneName) ) then
-				zoneName = area[2]
-			end
-			zones[index] = zoneName
-			zones[zoneName] = index
-		end
-	end
-end
+Gatherer.Util.ZoneNames = Astrolabe.ZoneNames
 
 function Gatherer.Util.GetPositionInCurrentZone()
-	local continent, zone = FindZoneByName(GetRealZoneText())
-	local c, z, px, py
-	if not ( zone ) then
-		return Astrolabe:GetCurrentPlayerPosition()
-	else
-		c, z, px, py = Astrolabe:GetCurrentPlayerPosition()
-	end
-	if not ( c and z ) then
-		return
-	end
-	local tx, ty = Astrolabe:TranslateWorldMapPosition(c, z, px, py, continent, zone)
-	if not ( tx and ty ) then
-		return c, z, px, py
-	end
-	return continent, zone, tx, ty
+	return Astrolabe:GetCurrentPlayerPosition()
 end
 
 function Gatherer.Util.GetWorldMapZone()
-	local continent, zone = GetCurrentMapContinent(), GetCurrentMapZone()
-	if ( (continent or 0) <= 0 or (zone or 0) <= 0 ) then
-		local mapFile = GetMapInfo()
-		for c, zoneFiles in pairs(Astrolabe.ContinentList) do
-			for z, fileName in pairs(zoneFiles) do
-				if ( fileName == mapFile ) then
-					return c, z
-				end
-			end
-		end
-	end
-	return continent, zone
+	return Astrolabe:MapToZone(WorldMapFrame:GetMapID())
 end
 
 function Gatherer.Util.ZoneDistance( continent, zone, x1, y1, x2, y2 )

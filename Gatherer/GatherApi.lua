@@ -29,38 +29,29 @@
 	Gatherer. We will try and keep these functions as unchanged as possible.
 ]]
 
+local pendingRefresh
+local function RefreshNotes()
+	pendingRefresh = nil
+	Gatherer.MiniNotes.ForceUpdate()
+	Gatherer.MapNotes.MapDraw()
+end
+
 function Gatherer.Api.AddGather(objectId, gatherType, tooltipText, gatherSource, gatherCoins, gatherLoot, wasGathered, gatherC, gatherZ, gatherX, gatherY)
-	local success
-	
-	if not (gatherC and gatherZ and gatherX and gatherY) then
+	if not (gatherC or gatherZ or gatherX or gatherY) then
 		gatherC, gatherZ, gatherX, gatherY = Gatherer.Util.GetPositionInCurrentZone()
-		if not (gatherC and gatherZ and gatherX and gatherY) then
-			return
-		end
 	end
-	if ( gatherC <= 0 or gatherZ <= 0 ) then
-		return
-	end
-	
-	if (not gatherSource) then
+	objectId = Gatherer.Nodes.ReMappings[objectId] or objectId
+	local index = Gatherer.Storage.AddNode(objectId, gatherType, gatherC, gatherZ, gatherX, gatherY, gatherSource, wasGathered)
+	if not index then return end
+	if not gatherSource then
 		Gatherer.DropRates.ProcessDrops(objectId, gatherC, gatherZ, gatherSource, gatherCoins, gatherLoot)
 	end
-	
-	if ( type(objectId) == "number" or Gatherer.Categories.CategoryNames[objectId] ) then 
-		local index = Gatherer.Storage.AddNode(objectId, gatherType, gatherC, gatherZ, gatherX, gatherY, gatherSource, wasGathered)
-		if  index and index > 0 then
-			success = true
-		end
-
-		if ( (not gatherSource) or (gatherSource == "REQUIRE") ) then
-			Gatherer.Comm.Send(objectId, gatherC, gatherZ, index, gatherCoins, gatherLoot)
-		end
+	if not gatherSource or gatherSource == "REQUIRE" then
+		Gatherer.Comm.Send(objectId, gatherC, gatherZ, index, gatherCoins, gatherLoot)
+		if pendingRefresh then pendingRefresh:Cancel() end
+		RefreshNotes()
+	elseif not pendingRefresh then
+		pendingRefresh = C_Timer.NewTimer(0.1, RefreshNotes)
 	end
-	
-	if ( (not gatherSource) or (gatherSource == "REQUIRE") ) then
-		Gatherer.MiniNotes.ForceUpdate()
-		Gatherer.MapNotes.MapDraw()
-	end
-
-	return success
+	return true
 end

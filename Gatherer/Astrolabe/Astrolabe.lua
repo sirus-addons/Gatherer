@@ -9,9 +9,9 @@ Documentation: http://wiki.esamynn.org/Astrolabe
 SVN: http://svn.esamynn.org/astrolabe/
 Description:
 	This is a library for the World of Warcraft UI system to place
-	icons accurately on both the Minimap and on Worldmaps.  
-	This library also manages and updates the position of Minimap icons 
-	automatically.  
+	icons accurately on both the Minimap and on Worldmaps.
+	This library also manages and updates the position of Minimap icons
+	automatically.
 
 Copyright (C) 2006-2008 James Carrothers
 
@@ -41,8 +41,9 @@ Note:
 -- WARNING!!!
 -- DO NOT MAKE CHANGES TO THIS LIBRARY WITHOUT FIRST CHANGING THE LIBRARY_VERSION_MAJOR
 -- STRING (to something unique) OR ELSE YOU MAY BREAK OTHER ADDONS THAT USE THIS LIBRARY!!!
-local LIBRARY_VERSION_MAJOR = "Astrolabe-0.4-Sirus"
-local LIBRARY_VERSION_MINOR = tonumber(string.match("$Revision: 107 $", "(%d+)") or 1)
+local LIBRARY_VERSION_MAJOR = "Gatherer-Astrolabe-0.4"
+local LIBRARY_VERSION_MINOR = 109
+local gathering = LIBRARY_VERSION_MAJOR == "Gatherer-Astrolabe-0.4"
 
 if not DongleStub then error(LIBRARY_VERSION_MAJOR .. " requires DongleStub.") end
 if not DongleStub:IsNewerVersion(LIBRARY_VERSION_MAJOR, LIBRARY_VERSION_MINOR) then return end
@@ -60,12 +61,6 @@ end
 -- Config Constants
 --------------------------------------------------------------------------------------------------------------
 
-local configConstants = { 
-	MinimapUpdateMultiplier = true, 
-}
-
--- this constant is multiplied by the current framerate to determine
--- how many icons are updated each frame
 Astrolabe.MinimapUpdateMultiplier = 1;
 
 
@@ -82,12 +77,10 @@ Astrolabe.MinimapIconCount = 0
 Astrolabe.ForceNextUpdate = false;
 Astrolabe.IconsOnEdgeChanged = false;
 
--- This variable indicates whether we know of a visible World Map or not.  
--- The state of this variable is controlled by the AstrolabeMapMonitor library.  
+-- This variable indicates whether we know of a visible World Map or not.
+-- The state of this variable is controlled by the AstrolabeMapMonitor library.
 Astrolabe.WorldMapVisible = false;
 
-local AddedOrUpdatedIcons = {}
-local MinimapIconsMetatable = { __index = AddedOrUpdatedIcons }
 
 
 --------------------------------------------------------------------------------------------------------------
@@ -102,9 +95,7 @@ local abs = math.abs;
 local sqrt = math.sqrt;
 local min = math.min
 local max = math.max
-local yield = coroutine.yield
-local next = next
-local GetFramerate = GetFramerate
+local floor = math.floor
 
 
 --------------------------------------------------------------------------------------------------------------
@@ -118,242 +109,259 @@ local function assert(level,condition,message)
 end
 
 local function argcheck(value, num, ...)
-	assert(1, type(num) == "number", "Bad argument #2 to 'argcheck' (number expected, got " .. type(level) .. ")")
-	
+	assert(1, type(num) == "number", "Bad argument #2 to 'argcheck' (number expected, got " .. type(num) .. ")")
+
 	for i=1,select("#", ...) do
 		if type(value) == select(i, ...) then return end
 	end
-	
+
 	local types = strjoin(", ", ...)
 	local name = string.match(debugstack(2,2,0), ": in function [`<](.-)['>]")
 	error(string.format("Bad argument #%d to 'Astrolabe.%s' (%s expected, got %s)", num, name, types, type(value)), 3)
 end
 
-local function getContPosition( zoneData, z, x, y )
-	if ( z ~= 0 ) then
-		zoneData = zoneData[z];
-		x = x * zoneData.width + zoneData.xOffset;
-		y = y * zoneData.height + zoneData.yOffset;
+local mapFiles = {
+	[13] = "Kalimdor", [14] = "Azeroth", [466] = "Expansion01", [485] = "Northrend", [903] = "Felyard",
+	[181] = "Aszhara", [362] = "ThunderBluff", [381] = "Darnassis", [4] = "Durotar",
+	[281] = "Winterspring", [81] = "StonetalonMountains", [201] = "UngoroCrater", [241] = "Moonglade",
+	[9] = "Mulgore", [321] = "Ogrimmar", [182] = "Felwood", [476] = "BloodmystIsle",
+	[464] = "AzuremystIsle", [937] = "wailingcavernsentrance", [101] = "Desolace", [141] = "Dustwallow",
+	[261] = "Silithus", [11] = "Barrens", [161] = "Tanaris", [41] = "Teldrassil", [42] = "Darkshore",
+	[61] = "ThousandNeedles", [121] = "Feralas", [869] = "ClassicMountHyjal", [471] = "TheExodar", [43] = "Ashenvale",
+	[15] = "Alterac", [17] = "Badlands", [40] = "Wetlands", [38] = "SwampOfSorrows", [26] = "Hinterlands",
+	[23] = "EasternPlaguelands", [19] = "BlastedLands", [955] = "GilneasCity", [27] = "DunMorogh",
+	[22] = "WesternPlaguelands", [39] = "Westfall", [36] = "Redridge", [462] = "EversongWoods",
+	[35] = "LochModan", [480] = "SilvermoonCity", [936] = "scarletmonasteryentrance", [16] = "Arathi",
+	[953] = "Norderon", [499] = "Sunwell", [32] = "DeadwindPass", [382] = "Undercity", [24] = "Hilsbrad",
+	[463] = "Ghostlands", [29] = "BurningSteppes", [21] = "Silverpine", [341] = "Ironforge",
+	[34] = "Duskwood", [37] = "Stranglethorn", [20] = "Tirisfal", [28] = "SearingGorge",
+	[933] = "blackrockmountain1", [934] = "blackrockmountain2", [935] = "blackrockmountain3",
+	[301] = "Stormwind", [30] = "Elwynn", [465] = "Hellfire", [467] = "Zangarmarsh",
+	[473] = "ShadowmoonValley", [475] = "BladesEdgeMountains", [477] = "Nagrand", [478] = "TerokkarForest",
+	[479] = "Netherstorm", [481] = "ShattrathCity", [486] = "BoreanTundra", [488] = "Dragonblight",
+	[490] = "GrizzlyHills", [491] = "HowlingFjord", [492] = "IcecrownGlacier", [493] = "SholazarBasin",
+	[495] = "TheStormPeaks", [496] = "ZulDrak", [501] = "LakeWintergrasp", [504] = "Dalaran",
+	[510] = "CrystalsongForest", [541] = "HrothgarsLanding",
+	[951] = "FelyardDlanHodira", [952] = "FelyardPokoiGrolana", [920] = "FelyardLesVelikanov",
+	[947] = "FelyardOgnenniHolm", [948] = "FelyardOskvernenniKrai", [950] = "FelyardAlh",
+	[958] = "FelyardLunar", [949] = "FelyardTronheim", [922] = "FelyardHaustlund",
+	[923] = "FelyardChashaProklyatih", [921] = "FelyardYarnvid", [897] = "LostIsland",
+	[899] = "RisingDepths", [907] = "MangroveIsland", [971] = "TelAbim", [945] = "TolGarod",
+	[963] = "Andrakkis", [908] = "GilneasSilverpineForest", [980] = "GilneasMain",
+	[906] = "VIP", [918] = "PRIME",
+}
+
+local continentIDs = {13, 14, 466, 485, 903, 965, 966, 967, 968, 969, 970, 919, 961, 978, [23] = 998}
+local sharedMaps = {[974] = 907, [972] = 971, [914] = 971, [979] = 953, [994] = 945}
+local singleZoneMaps = {[965] = 897, [966] = 899, [967] = 907, [968] = 971, [969] = 945, [970] = 963, [998] = 996}
+local numberedTokens = {[869] = true, [933] = true, [934] = true, [935] = true, [936] = true, [937] = true, [953] = true, [955] = true, [980] = true}
+local byID, byKey, byZone = {}, {}, {}
+local function registerMap(info, c, z)
+	if not info or not info.mapID or not info.name or info.name == "" then return end
+	local id = info.mapID
+	if byID[id] then return byID[id] end
+	local file = mapFiles[id] or ("map" .. id)
+	local record = {id = id, file = file, name = info.name, parent = info.parentMapID, kind = info.mapType, c = c, z = z}
+	byID[id], byKey[file], byKey["map" .. id] = record, record, record
+	byZone[c] = byZone[c] or {}
+	byZone[c][z] = record
+	byKey["MAP_" .. id] = record
+	if not gathering or c > 0 then
+		local names = Astrolabe.ZoneNames[c] or {}
+		local files = Astrolabe.ContinentList[c] or {}
+		Astrolabe.ZoneNames[c], Astrolabe.ContinentList[c] = names, files
+		names[z] = info.name
+		if z > 0 then names[info.name] = z end
+		if gathering then
+			if z > 0 then files[z] = (numberedTokens[id] or not mapFiles[id]) and ("MAP_" .. id) or file end
+		else
+			files[z] = file
+		end
+	end
+	return record
+end
+
+local function buildCatalog()
+	Astrolabe.ContinentList, Astrolabe.ZoneNames = {}, {}
+	local ids = {GetAreaMaps()}
+	if type(ids[1]) == "table" then ids = ids[1] end
+	local areas, continents = {}, {}
+	for _, id in ipairs(ids) do
+		local info = C_Map.GetMapInfo(id)
+		if info and info.name then
+			areas[id] = info
+			if info.mapType == 2 then continents[info.name] = id end
+		end
+	end
+	if gathering then
+		for c, parent in pairs(continentIDs) do
+			local info = areas[parent] or C_Map.GetMapInfo(parent)
+			if registerMap(info, c, 0) then
+				local function addZone(zone)
+					if not zone then return end
+					local id = zone.mapID
+					if not id or byID[id] or sharedMaps[id] or (c == 2 and (id == 955 or id == 953)) then return end
+					local _, _, _, x1, x2, y1, y2 = GetAreaMapInfo(id)
+					local fallback = WorldMapSize[c] and WorldMapSize[c].zoneData
+					if (x1 and x2 and y1 and y2 and x1 ~= x2 and y1 ~= y2) or (fallback and fallback[mapFiles[id]]) then
+						registerMap(zone, c, #Astrolabe.ContinentList[c] + 1)
+					end
+				end
+				for _, zone in ipairs(C_Map.GetMapChildrenInfo(parent, 3, true) or {}) do
+					if zone.mapID ~= 980 then addZone(zone) end
+				end
+				if parent == 14 then
+					local gilneas = areas[980] or C_Map.GetMapInfo(980)
+					if gilneas and gilneas.parentMapID == parent and gilneas.mapType == 3 then addZone(gilneas) end
+				end
+			end
+		end
 	else
-		x = x * zoneData.width;
-		y = y * zoneData.height;
+		for c, name in ipairs({GetMapContinents()}) do
+			local id = continents[name] or (c <= 5 and continentIDs[c])
+			if id then
+				registerMap(areas[id] or C_Map.GetMapInfo(id), c, 0)
+				local children = C_Map.GetMapChildrenInfo(id) or {}
+				if id == 14 then
+					local replacements = {[955] = 980, [953] = 979}
+					local list = {}
+					for i, child in ipairs(children) do
+						local key = replacements[child.mapID]
+						local variant = key and (areas[key] or C_Map.GetMapInfo(key))
+						if variant and variant.parentMapID == id and variant.mapType == 3 then child = variant end
+						list[i] = child
+					end
+					children = list
+				end
+				local zones = {GetMapZones(c)}
+				for z, label in ipairs(zones) do
+					local child = children[z]
+					if not child or child.name ~= label or byID[child.mapID] then
+						child = nil
+						for _, candidate in ipairs(children) do
+							if candidate.name == label and not byID[candidate.mapID] then child = candidate break end
+						end
+					end
+					if child then registerMap(child, c, z) end
+				end
+				for i, child in ipairs(children) do
+					if not byID[child.mapID] then registerMap(child, c, #zones + i) end
+				end
+			end
+		end
+		local islands = {{897}, {899}, {907}, {971}, {945}, {963}, {918, 906}, {908}}
+		for index, maps in ipairs(islands) do
+			local c = 5 + index
+			for z, id in ipairs(maps) do
+				if not byZone[c] or not byZone[c][z] then registerMap(areas[id], c, z) end
+			end
+		end
 	end
-	return x, y;
+	for id, info in pairs(areas) do
+		if not byID[id] and info.mapType and info.mapType >= 2 then registerMap(info, 0, id) end
+	end
+	Astrolabe.Maps = byID
 end
 
-
---------------------------------------------------------------------------------------------------------------
--- General Utility Functions
---------------------------------------------------------------------------------------------------------------
-
-function Astrolabe:ComputeDistance( c1, z1, x1, y1, c2, z2, x2, y2 )
-	--[[
-	argcheck(c1, 2, "number");
-	assert(3, c1 >= 0, "ComputeDistance: Illegal continent index to c1: "..c1);
-	argcheck(z1, 3, "number", "nil");
-	argcheck(x1, 4, "number");
-	argcheck(y1, 5, "number");
-	argcheck(c2, 6, "number");
-	assert(3, c2 >= 0, "ComputeDistance: Illegal continent index to c2: "..c2);
-	argcheck(z2, 7, "number", "nil");
-	argcheck(x2, 8, "number");
-	argcheck(y2, 9, "number");
-	--]]
-	
-	z1 = z1 or 0;
-	z2 = z2 or 0;
-	
-	local dist, xDelta, yDelta;
-	if ( c1 == c2 and z1 == z2 ) then
-		-- points in the same zone
-		local zoneData = WorldMapSize[c1];
-		if ( z1 ~= 0 ) then
-			zoneData = zoneData[z1];
-		end
-		xDelta = (x2 - x1) * zoneData.width;
-		yDelta = (y2 - y1) * zoneData.height;
-	
-	elseif ( c1 == c2 ) then
-		-- points on the same continent
-		local zoneData = WorldMapSize[c1];
-		x1, y1 = getContPosition(zoneData, z1, x1, y1);
-		x2, y2 = getContPosition(zoneData, z2, x2, y2);
-		xDelta = (x2 - x1);
-		yDelta = (y2 - y1);
-	
-	elseif ( c1 and c2 ) then
-		local cont1 = WorldMapSize[c1];
-		local cont2 = WorldMapSize[c2];
-		if ( cont1.parentContinent == cont2.parentContinent ) then
-			x1, y1 = getContPosition(cont1, z1, x1, y1);
-			x2, y2 = getContPosition(cont2, z2, x2, y2);
-			if ( c1 ~= cont1.parentContinent ) then
-				x1 = x1 + cont1.xOffset;
-				y1 = y1 + cont1.yOffset;
-			end
-			if ( c2 ~= cont2.parentContinent ) then
-				x2 = x2 + cont2.xOffset;
-				y2 = y2 + cont2.yOffset;
-			end
-			
-			xDelta = x2 - x1;
-			yDelta = y2 - y1;
-		end
-	
-	end
-	if ( xDelta and yDelta ) then
-		dist = sqrt(xDelta*xDelta + yDelta*yDelta);
-	end
-	return dist, xDelta, yDelta;
+function Astrolabe:GetMap(c, z)
+	return byZone[c] and byZone[c][z or 0]
 end
 
-function Astrolabe:TranslateWorldMapPosition( C, Z, xPos, yPos, nC, nZ )
-	--[[
-	argcheck(C, 2, "number");
-	argcheck(Z, 3, "number", "nil");
-	argcheck(xPos, 4, "number");
-	argcheck(yPos, 5, "number");
-	argcheck(nC, 6, "number");
-	argcheck(nZ, 7, "number", "nil");
-	--]]
-	
-	Z = Z or 0;
-	nZ = nZ or 0;
-	if ( nC < 0 ) then
-		return;
+function Astrolabe:GetMapByID(id)
+	if type(id) ~= "number" or id <= 0 or id ~= floor(id) then return end
+	if not byID[id] then
+		local info = C_Map.GetMapInfo(id)
+		if info and info.mapType and info.mapType >= 2 then registerMap(info, 0, id) end
 	end
-	
-	local zoneData;
-	if ( C == nC and Z == nZ ) then
-		return xPos, yPos;
-	
-	elseif ( C == nC ) then
-		-- points on the same continent
-		zoneData = WorldMapSize[C];
-		xPos, yPos = getContPosition(zoneData, Z, xPos, yPos);
-		if ( nZ ~= 0 ) then
-			zoneData = WorldMapSize[C][nZ];
-			xPos = xPos - zoneData.xOffset;
-			yPos = yPos - zoneData.yOffset;
-		end
-	
-	elseif ( C and nC ) and ( WorldMapSize[C].parentContinent == WorldMapSize[nC].parentContinent ) then
-		-- different continents, same world
-		zoneData = WorldMapSize[C];
-		local parentContinent = zoneData.parentContinent;
-		xPos, yPos = getContPosition(zoneData, Z, xPos, yPos);
-		if ( C ~= parentContinent ) then
-			-- translate up to world map if we aren't there already
-			xPos = xPos + zoneData.xOffset;
-			yPos = yPos + zoneData.yOffset;
-			zoneData = WorldMapSize[parentContinent];
-		end
-		if ( nC ~= parentContinent ) then
-			-- translate down to the new continent
-			zoneData = WorldMapSize[nC];
-			xPos = xPos - zoneData.xOffset;
-			yPos = yPos - zoneData.yOffset;
-			if ( nZ ~= 0 ) then
-				zoneData = zoneData[nZ];
-				xPos = xPos - zoneData.xOffset;
-				yPos = yPos - zoneData.yOffset;
-			end
-		end
-	
+	return byID[id]
+end
+
+function Astrolabe:GetMapByFile(file)
+	return byKey[file]
+end
+
+local function geometry(map)
+	if not map then return end
+	if map.bounds then return map.bounds end
+	local terrain, _, _, left, right, top, bottom = GetAreaMapInfo(map.id)
+	if terrain and terrain >= 0 and left and right and top and bottom and left ~= right and top ~= bottom then
+		map.bounds = {terrain = terrain, width = abs(left - right), height = abs(top - bottom), x = -max(left, right), y = -max(top, bottom)}
 	else
-		return;
-	end
-	
-	return (xPos / zoneData.width), (yPos / zoneData.height);
-end
-
-local mapLocations = {};
-
-local function locateMap( C, Z, x, y )
-	if ( C < 0 ) then
-		local location = mapLocations[GetMapInfo()];
-		if ( location ) then
-			return location[1], location[2], x, y;
+		local continent = WorldMapSize[map.c]
+		local fallback = continent and continent.zoneData and continent.zoneData[map.file]
+		if fallback and fallback.width > 0 and fallback.height > 0 then
+			map.bounds = {terrain = map.file, width = fallback.width, height = fallback.height, x = 0, y = 0}
 		end
 	end
-	return C, Z, x, y;
+	return map.bounds
 end
 
---*****************************************************************************
--- This function will do its utmost to retrieve some sort of valid position 
--- for the specified unit, including changing the current map zoom (if needed).  
--- Map Zoom is returned to its previous setting before this function returns.  
---*****************************************************************************
-function Astrolabe:GetUnitPosition( unit, noMapChange )
-	local x, y = GetPlayerMapPosition(unit);
-	if ( x <= 0 and y <= 0 ) then
-		if ( noMapChange ) then
-			-- no valid position on the current map, and we aren't allowed
-			-- to change map zoom, so return
-			return;
-		end
-		local lastCont, lastZone = GetCurrentMapContinent(), GetCurrentMapZone();
-		SetMapToCurrentZone();
-		x, y = GetPlayerMapPosition(unit);
-		if ( x <= 0 and y <= 0 ) then
-			SetMapZoom(GetCurrentMapContinent());
-			x, y = GetPlayerMapPosition(unit);
-			if ( x <= 0 and y <= 0 ) then
-				-- we are in an instance or otherwise off the continent map
-				return;
-			end
-		end
-		local C, Z = GetCurrentMapContinent(), GetCurrentMapZone();
-		local mapC, mapZ = locateMap(C, Z);
-		if ( C ~= lastCont or Z ~= lastZone ) then
-			SetMapZoom(lastCont, lastZone); -- set map zoom back to what it was before
-		end
-		return mapC, mapZ, x, y;
+local function sameBounds(a, b)
+	if not a or not b then return false end
+	return abs(a.x - b.x) < 0.01 and abs(a.y - b.y) < 0.01
+		and abs(a.width - b.width) < 0.01 and abs(a.height - b.height) < 0.01
+end
+
+function Astrolabe:MapToZone(id)
+	local map = self:GetMapByID(id)
+	if not map then return end
+	local alias = sharedMaps[id] or singleZoneMaps[id]
+	if alias then
+		local zone = self:GetMapByID(alias)
+		local a, b = geometry(map), geometry(zone)
+		if sameBounds(a, b) and (a.terrain == b.terrain or (gathering and id == 979)) then map = zone end
 	end
-	return locateMap(GetCurrentMapContinent(), GetCurrentMapZone(), x, y);
+	if not gathering or (map.c > 0 and map.z > 0) then return map.c, map.z end
 end
 
---*****************************************************************************
--- This function will do its utmost to retrieve some sort of valid position 
--- for the specified unit, including changing the current map zoom (if needed).  
--- However, if a monitored WorldMapFrame (See AstrolabeMapMonitor.lua) is 
--- visible, then will simply return nil if the current zoom does not provide 
--- a valid position for the player unit.  Map Zoom is returned to its previous 
--- setting before this function returns, if it was changed.  
---*****************************************************************************
+function Astrolabe:GetMapSize(id)
+	local size = geometry(self:GetMapByID(id))
+	if size then return size.width, size.height end
+end
+
+function Astrolabe:ComputeDistance(c1, z1, x1, y1, c2, z2, x2, y2)
+	if not x1 or not y1 or not x2 or not y2 then return end
+	local a, b = geometry(self:GetMap(c1, z1)), geometry(self:GetMap(c2, z2))
+	if not a or not b or a.terrain ~= b.terrain then return end
+	local dx, dy
+	if a == b then
+		dx, dy = (x2 - x1) * a.width, (y2 - y1) * a.height
+	else
+		dx, dy = b.x - a.x + x2 * b.width - x1 * a.width, b.y - a.y + y2 * b.height - y1 * a.height
+	end
+	return sqrt(dx * dx + dy * dy), dx, dy
+end
+
+function Astrolabe:TranslateWorldMapPosition(c1, z1, x, y, c2, z2)
+	local source, target = self:GetMap(c1, z1), self:GetMap(c2, z2)
+	if not source or not target or not x or not y then return end
+	if source == target then return x, y end
+	local a, b = geometry(source), geometry(target)
+	if not a or not b or a.terrain ~= b.terrain then return end
+	return (a.x + x * a.width - b.x) / b.width, (a.y + y * a.height - b.y) / b.height
+end
+
+function Astrolabe:GetUnitPosition(unit)
+	local id = C_Map.GetBestMapForUnit(unit)
+	local map = self:GetMapByID(id)
+	if not map then return end
+	local pos = C_Map.GetPlayerMapPosition(id, unit)
+	if not pos then return end
+	local x, y
+	if pos.GetXY then x, y = pos:GetXY() else x, y = pos.x, pos.y end
+	if x and y and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
+		if gathering then
+			local c, z = self:MapToZone(id)
+			if c and z and x > 0 and y > 0 then return c, z, x, y end
+			return
+		end
+		return map.c, map.z, x, y
+	end
+end
+
 function Astrolabe:GetCurrentPlayerPosition()
-	local x, y = GetPlayerMapPosition("player");
-	if ( x <= 0 and y <= 0 ) then
-		if ( self.WorldMapVisible ) then
-			-- we know there is a visible world map, so don't cause 
-			-- WORLD_MAP_UPDATE events by changing map zoom
-			return;
-		end
-		local lastCont, lastZone = GetCurrentMapContinent(), GetCurrentMapZone();
-		SetMapToCurrentZone();
-		x, y = GetPlayerMapPosition("player");
-		if ( x <= 0 and y <= 0 ) then
-			SetMapZoom(GetCurrentMapContinent());
-			x, y = GetPlayerMapPosition("player");
-			if ( x <= 0 and y <= 0 ) then
-				-- we are in an instance or otherwise off the continent map
-				return;
-			end
-		end
-		local C, Z = GetCurrentMapContinent(), GetCurrentMapZone();
-		local mapC, mapZ = locateMap(C, Z);
-		if ( C ~= lastCont or Z ~= lastZone ) then
-			SetMapZoom(lastCont, lastZone); --set map zoom back to what it was before
-		end
-		return mapC, mapZ, x, y;
-	end
-	return locateMap(GetCurrentMapContinent(), GetCurrentMapZone(), x, y);
+	return self:GetUnitPosition("player")
 end
-
-
---------------------------------------------------------------------------------------------------------------
--- Working Table Cache System
---------------------------------------------------------------------------------------------------------------
 
 local tableCache = {};
 tableCache["__mode"] = "v";
@@ -380,11 +388,12 @@ end
 local minimapRotationEnabled = false;
 local minimapShape = false;
 
-local minimapRotationOffset = GetPlayerFacing();
+local minimapRotationOffset = 0
 
 
 local function placeIconOnMinimap( minimap, minimapZoom, mapWidth, mapHeight, icon, dist, xDist, yDist )
 	local mapDiameter;
+	minimapZoom = min(5, max(0, minimapZoom))
 	if ( Astrolabe.minimapOutside ) then
 		mapDiameter = MinimapSize.outdoor[minimapZoom];
 	else
@@ -393,10 +402,10 @@ local function placeIconOnMinimap( minimap, minimapZoom, mapWidth, mapHeight, ic
 	local mapRadius = mapDiameter / 2;
 	local xScale = mapDiameter / mapWidth;
 	local yScale = mapDiameter / mapHeight;
-	local iconDiameter = ((icon:GetWidth() / 2) + 3) * xScale;
+	local iconDiameter = max((icon:GetWidth() / 2 + 3) * xScale, (icon:GetHeight() / 2 + 3) * yScale)
 	local iconOnEdge = nil;
 	local isRound = true;
-	
+
 	if ( minimapRotationEnabled ) then
 		local sinTheta = sin(minimapRotationOffset)
 		local cosTheta = cos(minimapRotationOffset)
@@ -406,19 +415,19 @@ local function placeIconOnMinimap( minimap, minimapZoom, mapWidth, mapHeight, ic
 			local dx, dy = xDist, -yDist
 			xDist = (dx * cosTheta) + (dy * sinTheta)
 			yDist = -((-dx * sinTheta) + (dy * cosTheta))
-		
+
 		This is because the origin for map coordinates is the top left corner
-		of the map, not the bottom left, and so we have to reverse the vertical 
-		distance when doing the our rotation, and then reverse the result vertical 
-		distance because this rotation formula gives us a result with the origin based 
-		in the bottom left corner (of the (+, +) quadrant).  
-		The actual code is a simplification of the above.  
+		of the map, not the bottom left, and so we have to reverse the vertical
+		distance when doing the our rotation, and then reverse the result vertical
+		distance because this rotation formula gives us a result with the origin based
+		in the bottom left corner (of the (+, +) quadrant).
+		The actual code is a simplification of the above.
 		]]
 		local dx, dy = xDist, yDist
 		xDist = (dx * cosTheta) - (dy * sinTheta)
 		yDist = (dx * sinTheta) + (dy * cosTheta)
 	end
-	
+
 	if ( minimapShape and not (xDist == 0 or yDist == 0) ) then
 		isRound = (xDist < 0) and 1 or 3;
 		if ( yDist < 0 ) then
@@ -427,370 +436,117 @@ local function placeIconOnMinimap( minimap, minimapZoom, mapWidth, mapHeight, ic
 			isRound = minimapShape[isRound + 1];
 		end
 	end
-	
+
 	-- for non-circular portions of the Minimap edge
 	if not ( isRound ) then
 		dist = max(abs(xDist), abs(yDist))
 	end
 
-	if ( (dist + iconDiameter) > mapRadius ) then
+	if dist > 0 and dist + iconDiameter > mapRadius then
 		-- position along the outside of the Minimap
 		iconOnEdge = true;
-		local factor = (mapRadius - iconDiameter) / dist;
+		local factor = max(0, mapRadius - iconDiameter) / dist
 		xDist = xDist * factor;
 		yDist = yDist * factor;
 	end
-	
+
 	if ( Astrolabe.IconsOnEdge[icon] ~= iconOnEdge ) then
 		Astrolabe.IconsOnEdge[icon] = iconOnEdge;
 		Astrolabe.IconsOnEdgeChanged = true;
 	end
-	
-	icon:ClearAllPoints();
-	icon:SetPoint("CENTER", minimap, "CENTER", xDist/xScale, -yDist/yScale);
+
+	local px, py = xDist / xScale, -yDist / yScale
+	local anchor, parent, relative, oldX, oldY = icon:GetPoint(1)
+	if anchor ~= "CENTER" or parent ~= minimap or relative ~= "CENTER" or not oldX or not oldY
+		or abs(oldX - px) > 0.001 or abs(oldY - py) > 0.001 then
+		icon:ClearAllPoints()
+		icon:SetPoint("CENTER", minimap, "CENTER", px, py)
+	end
 end
 
-function Astrolabe:PlaceIconOnMinimap( icon, continent, zone, xPos, yPos )
-	-- check argument types
-	argcheck(icon, 2, "table");
-	assert(3, icon.SetPoint and icon.ClearAllPoints, "Usage Message");
-	argcheck(continent, 3, "number");
-	argcheck(zone, 4, "number", "nil");
-	argcheck(xPos, 5, "number");
-	argcheck(yPos, 6, "number");
-	
-	-- if the positining system is currently active, just use the player position used by the last incremental (or full) update
-	-- otherwise, make sure we base our calculations off of the most recent player position (if one is available)
-	local lC, lZ, lx, ly;
-	if ( self.processingFrame:IsShown() ) then
-		lC, lZ, lx, ly = unpack(self.LastPlayerPosition);
-	else
-		lC, lZ, lx, ly = self:GetCurrentPlayerPosition();
-		if ( lC and lC >= 0 ) then
-			local lastPosition = self.LastPlayerPosition;
-			lastPosition[1] = lC;
-			lastPosition[2] = lZ;
-			lastPosition[3] = lx;
-			lastPosition[4] = ly;
-		else
-			lC, lZ, lx, ly = unpack(self.LastPlayerPosition);
-		end
+local function updateIcon(self, icon, data, c, z, x, y)
+	local dist, dx, dy = self:ComputeDistance(c, z, x, y, data.continent, data.zone, data.xPos, data.yPos)
+	data.dist, data.xDist, data.yDist = dist, dx, dy
+	if not dist or icon.disabled or (not gathering and IsInInstance()) then
+		if self.IconsOnEdge[icon] then self.IconsOnEdgeChanged = true end
+		self.IconsOnEdge[icon] = nil
+		icon:Hide()
+		return
 	end
-	
-	local dist, xDist, yDist = self:ComputeDistance(lC, lZ, lx, ly, continent, zone, xPos, yPos);
-	if not ( dist ) then
-		--icon's position has no meaningful position relative to the player's current location
-		return -1;
-	end
-	
-	local iconData = GetWorkingTable(icon);
-	if ( self.MinimapIcons[icon] ) then
-		self.MinimapIcons[icon] = nil;
-	else
-		self.MinimapIconCount = self.MinimapIconCount + 1
-	end
-	
-	AddedOrUpdatedIcons[icon] = iconData
-	iconData.continent = continent;
-	iconData.zone = zone;
-	iconData.xPos = xPos;
-	iconData.yPos = yPos;
-	iconData.dist = dist;
-	iconData.xDist = xDist;
-	iconData.yDist = yDist;
-	
-	minimapRotationEnabled = GetCVar("rotateMinimap") ~= "0"
-	if ( minimapRotationEnabled ) then
-		minimapRotationOffset = GetPlayerFacing();
-	end
-	
-	-- check Minimap Shape
-	minimapShape = GetMinimapShape and ValidMinimapShapes[GetMinimapShape()];
-	
-	-- place the icon on the Minimap and :Show() it
-	local map = Minimap
-	placeIconOnMinimap(map, map:GetZoom(), map:GetWidth(), map:GetHeight(), icon, dist, xDist, yDist);
+	local minimap = icon:GetParent()
+	if not minimap or not minimap.GetZoom then minimap = Minimap end
+	local width, height = minimap:GetWidth(), minimap:GetHeight()
+	if width <= 0 or height <= 0 then icon:Hide() return end
+	placeIconOnMinimap(minimap, minimap:GetZoom(), width, height, icon, dist, dx, dy)
 	icon:Show()
-	
-	-- We know this icon's position is valid, so we need to make sure the icon placement system is active.  
-	self.processingFrame:Show()
-	
-	return 0;
 end
 
-function Astrolabe:RemoveIconFromMinimap( icon )
-	if not ( self.MinimapIcons[icon] ) then
-		return 1;
+local function prepareMinimap(self)
+	minimapRotationEnabled = GetCVar("rotateMinimap") == "1"
+	minimapRotationOffset = GetPlayerFacing() or 0
+	minimapShape = GetMinimapShape and ValidMinimapShapes[GetMinimapShape()]
+	if IsIndoors then
+		self.minimapOutside = not IsIndoors()
+	else
+		self.minimapOutside = Minimap:GetZoom() == tonumber(GetCVar("minimapZoom"))
 	end
-	AddedOrUpdatedIcons[icon] = nil
-	self.MinimapIcons[icon] = nil;
-	self.IconsOnEdge[icon] = nil;
-	icon:Hide();
-	
-	local MinimapIconCount = self.MinimapIconCount - 1
-	if ( MinimapIconCount <= 0 ) then
-		-- no icons left to manage
+end
+
+function Astrolabe:PlaceIconOnMinimap(icon, continent, zone, xPos, yPos)
+	if not icon then return -1 end
+	if not self:GetMap(continent, zone) or type(xPos) ~= "number" or type(yPos) ~= "number" then
+		self:RemoveIconFromMinimap(icon)
+		return -1
+	end
+	if not self.MinimapIcons[icon] then self.MinimapIconCount = self.MinimapIconCount + 1 end
+	local data = GetWorkingTable(icon)
+	self.MinimapIcons[icon] = data
+	data.continent, data.zone, data.xPos, data.yPos = continent, zone, xPos, yPos
+	prepareMinimap(self)
+	local now = GetTime()
+	local last = self.LastPlayerPosition
+	if not gathering or self.positionTime ~= now then
+		last[1], last[2], last[3], last[4] = self:GetCurrentPlayerPosition()
+		self.positionTime = now
+	end
+	updateIcon(self, icon, data, last[1], last[2], last[3], last[4])
+	if gathering and not data.dist then
+		self:RemoveIconFromMinimap(icon)
+		return -1
+	end
+	self.processingFrame:Show()
+	return data.dist and 0 or -1
+end
+
+function Astrolabe:RemoveIconFromMinimap(icon)
+	if not self.MinimapIcons[icon] then return 1 end
+	self.MinimapIcons[icon], self.IconsOnEdge[icon] = nil, nil
+	icon:Hide()
+	self.MinimapIconCount = self.MinimapIconCount - 1
+	if self.MinimapIconCount <= 0 then
+		self.MinimapIconCount = 0
 		self.processingFrame:Hide()
-		MinimapIconCount = 0 -- because I'm paranoid
 	end
-	self.MinimapIconCount = MinimapIconCount
-	
-	return 0;
+	return 0
 end
 
 function Astrolabe:RemoveAllMinimapIcons()
-	self:DumpNewIconsCache()
-	local MinimapIcons = self.MinimapIcons;
-	local IconsOnEdge = self.IconsOnEdge;
-	for k, v in pairs(MinimapIcons) do
-		MinimapIcons[k] = nil;
-		IconsOnEdge[k] = nil;
-		k:Hide();
-	end
-	self.MinimapIconCount = 0
-	self.processingFrame:Hide()
+	for icon in pairs(self.MinimapIcons) do self:RemoveIconFromMinimap(icon) end
 end
 
-local lastZoom; -- to remember the last seen Minimap zoom level
-
--- local variables to track the status of the two update coroutines
-local fullUpdateInProgress = true
-local resetIncrementalUpdate = false
-local resetFullUpdate = false
-
--- Incremental Update Code
-do
-	-- local variables to track the incremental update coroutine
-	local incrementalUpdateCrashed = true
-	local incrementalUpdateThread
-	
-	local function UpdateMinimapIconPositions( self )
-		yield()
-		
-		while ( true ) do
-			self:DumpNewIconsCache() -- put new/updated icons into the main datacache
-			
-			resetIncrementalUpdate = false -- by definition, the incremental update is reset if it is here
-			
-			local C, Z, x, y = self:GetCurrentPlayerPosition();
-			if ( C and C >= 0 ) then
-				local Minimap = Minimap;
-				local lastPosition = self.LastPlayerPosition;
-				local lC, lZ, lx, ly = unpack(lastPosition);
-				
-				minimapRotationEnabled = GetCVar("rotateMinimap") ~= "0"
-				if ( minimapRotationEnabled ) then
-					minimapRotationOffset = GetPlayerFacing();
-				end
-				
-				-- check current frame rate
-				local numPerCycle = min(50, GetFramerate() * (self.MinimapUpdateMultiplier or 1))
-				
-				-- check Minimap Shape
-				minimapShape = GetMinimapShape and ValidMinimapShapes[GetMinimapShape()];
-				
-				if ( lC == C and lZ == Z and lx == x and ly == y ) then
-					-- player has not moved since the last update
-					if ( lastZoom ~= Minimap:GetZoom() or self.ForceNextUpdate or minimapRotationEnabled ) then
-						local currentZoom = Minimap:GetZoom();
-						lastZoom = currentZoom;
-						local mapWidth = Minimap:GetWidth();
-						local mapHeight = Minimap:GetHeight();
-						numPerCycle = numPerCycle * 2
-						local count = 0
-						for icon, data in pairs(self.MinimapIcons) do
-							placeIconOnMinimap(Minimap, currentZoom, mapWidth, mapHeight, icon, data.dist, data.xDist, data.yDist);
-							
-							count = count + 1
-							if ( count > numPerCycle ) then
-								count = 0
-								yield()
-								-- check if the incremental update cycle needs to be reset 
-								-- because a full update has been run
-								if ( resetIncrementalUpdate ) then
-									break;
-								end
-							end
-						end
-						self.ForceNextUpdate = false;
-					end
-				else
-					local dist, xDelta, yDelta = self:ComputeDistance(lC, lZ, lx, ly, C, Z, x, y);
-					if ( dist ) then
-						local currentZoom = Minimap:GetZoom();
-						lastZoom = currentZoom;
-						local mapWidth = Minimap:GetWidth();
-						local mapHeight = Minimap:GetHeight();
-						local count = 0
-						for icon, data in pairs(self.MinimapIcons) do
-							local xDist = data.xDist - xDelta;
-							local yDist = data.yDist - yDelta;
-							local dist = sqrt(xDist*xDist + yDist*yDist);
-							placeIconOnMinimap(Minimap, currentZoom, mapWidth, mapHeight, icon, dist, xDist, yDist);
-							
-							data.dist = dist;
-							data.xDist = xDist;
-							data.yDist = yDist;
-							
-							count = count + 1
-							if ( count >= numPerCycle ) then
-								count = 0
-								yield()
-								-- check if the incremental update cycle needs to be reset 
-								-- because a full update has been run
-								if ( resetIncrementalUpdate ) then
-									break;
-								end
-							end
-						end
-						if not ( resetIncrementalUpdate ) then
-							lastPosition[1] = C;
-							lastPosition[2] = Z;
-							lastPosition[3] = x;
-							lastPosition[4] = y;
-						end
-					else
-						self:RemoveAllMinimapIcons()
-						lastPosition[1] = C;
-						lastPosition[2] = Z;
-						lastPosition[3] = x;
-						lastPosition[4] = y;
-					end
-				end
-			else
-				if not ( self.WorldMapVisible ) then
-					self.processingFrame:Hide();
-				end
-			end
-			
-			-- if we've been reset, then we want to start the new cycle immediately
-			if not ( resetIncrementalUpdate ) then
-				yield()
-			end
-		end
+function Astrolabe:CalculateMinimapIconPositions()
+	if self.MinimapIconCount == 0 then return 0 end
+	local c, z, x, y = self:GetCurrentPlayerPosition()
+	local last = self.LastPlayerPosition
+	last[1], last[2], last[3], last[4] = c, z, x, y
+	prepareMinimap(self)
+	for icon, data in pairs(self.MinimapIcons) do
+		updateIcon(self, icon, data, c, z, x, y)
 	end
-	
-	function Astrolabe:UpdateMinimapIconPositions()
-		if ( fullUpdateInProgress ) then
-			-- if we're in the middle a a full update, we want to finish that first
-			self:CalculateMinimapIconPositions()
-		else
-			if ( incrementalUpdateCrashed ) then
-				incrementalUpdateThread = coroutine.wrap(UpdateMinimapIconPositions)
-				incrementalUpdateThread(self) --initialize the thread
-			end
-			incrementalUpdateCrashed = true
-			incrementalUpdateThread()
-			incrementalUpdateCrashed = false
-		end
-	end
+	return 0
 end
 
--- Full Update Code
-do
-	-- local variables to track the full update coroutine
-	local fullUpdateCrashed = true
-	local fullUpdateThread
-	
-	local function CalculateMinimapIconPositions( self )
-		yield()
-		
-		while ( true ) do
-			self:DumpNewIconsCache() -- put new/updated icons into the main datacache
-			
-			resetFullUpdate = false -- by definition, the full update is reset if it is here
-			fullUpdateInProgress = true -- set the flag the says a full update is in progress
-			
-			local C, Z, x, y = self:GetCurrentPlayerPosition();
-			if ( C and C >= 0 ) then
-				minimapRotationEnabled = GetCVar("rotateMinimap") ~= "0"
-				if ( minimapRotationEnabled ) then
-					minimapRotationOffset = GetPlayerFacing();
-				end
-				
-				-- check current frame rate
-				local numPerCycle = GetFramerate() * (self.MinimapUpdateMultiplier or 1) * 2
-				
-				-- check Minimap Shape
-				minimapShape = GetMinimapShape and ValidMinimapShapes[GetMinimapShape()];
-				
-				local currentZoom = Minimap:GetZoom();
-				lastZoom = currentZoom;
-				local Minimap = Minimap;
-				local mapWidth = Minimap:GetWidth();
-				local mapHeight = Minimap:GetHeight();
-				local count = 0
-				for icon, data in pairs(self.MinimapIcons) do
-					local dist, xDist, yDist = self:ComputeDistance(C, Z, x, y, data.continent, data.zone, data.xPos, data.yPos);
-					if ( dist ) then
-						placeIconOnMinimap(Minimap, currentZoom, mapWidth, mapHeight, icon, dist, xDist, yDist);
-						
-						data.dist = dist;
-						data.xDist = xDist;
-						data.yDist = yDist;
-					else
-						self:RemoveIconFromMinimap(icon)
-					end
-					
-					count = count + 1
-					if ( count >= numPerCycle ) then
-						count = 0
-						yield()
-						-- check if we need to restart due to the full update being reset
-						if ( resetFullUpdate ) then
-							break;
-						end
-					end
-				end
-				
-				if not ( resetFullUpdate ) then
-					local lastPosition = self.LastPlayerPosition;
-					lastPosition[1] = C;
-					lastPosition[2] = Z;
-					lastPosition[3] = x;
-					lastPosition[4] = y;
-					
-					resetIncrementalUpdate = true
-				end
-			else
-				if not ( self.WorldMapVisible ) then
-					self.processingFrame:Hide();
-				end
-			end
-			
-			-- if we've been reset, then we want to start the new cycle immediately
-			if not ( resetFullUpdate ) then
-				fullUpdateInProgress = false
-				yield()
-			end
-		end
-	end
-	
-	function Astrolabe:CalculateMinimapIconPositions( reset )
-		if ( fullUpdateCrashed ) then
-			fullUpdateThread = coroutine.wrap(CalculateMinimapIconPositions)
-			fullUpdateThread(self) --initialize the thread
-		elseif ( reset ) then
-			resetFullUpdate = true
-		end
-		fullUpdateCrashed = true
-		fullUpdateThread()
-		fullUpdateCrashed = false
-		
-		-- return result flag
-		if ( fullUpdateInProgress ) then
-			return 1 -- full update started, but did not complete on this cycle
-		
-		else
-			if ( resetIncrementalUpdate ) then
-				return 0 -- update completed
-			else
-				return -1 -- full update did no occur for some reason
-			end
-		
-		end
-	end
-end
+Astrolabe.UpdateMinimapIconPositions = Astrolabe.CalculateMinimapIconPositions
 
 function Astrolabe:GetDistanceToIcon( icon )
 	local data = self.MinimapIcons[icon];
@@ -805,7 +561,7 @@ end
 
 function Astrolabe:GetDirectionToIcon( icon )
 	local data = self.MinimapIcons[icon];
-	if ( data ) then
+	if data and data.xDist and data.yDist then
 		local dir = atan2(data.xDist, -(data.yDist))
 		if ( dir > 0 ) then
 			return twoPi - dir;
@@ -818,7 +574,7 @@ end
 function Astrolabe:Register_OnEdgeChanged_Callback( func, ident )
 	-- check argument types
 	argcheck(func, 2, "function");
-	
+
 	self.IconsOnEdge_GroupChangeCallbacks[func] = ident;
 end
 
@@ -826,221 +582,96 @@ end
 -- INTERNAL USE ONLY PLEASE!!!
 -- Calling this function at the wrong time can cause errors
 --*****************************************************************************
-function Astrolabe:DumpNewIconsCache()
-	local MinimapIcons = self.MinimapIcons
-	for icon, data in pairs(AddedOrUpdatedIcons) do
-		MinimapIcons[icon] = data
-		AddedOrUpdatedIcons[icon] = nil
-	end
-	-- we now need to restart any updates that were in progress
-	resetIncrementalUpdate = true
-	resetFullUpdate = true
-end
-
-
---------------------------------------------------------------------------------------------------------------
--- World Map Icon Placement
---------------------------------------------------------------------------------------------------------------
-
-function Astrolabe:PlaceIconOnWorldMap( worldMapFrame, icon, continent, zone, xPos, yPos )
-	-- check argument types
-	argcheck(worldMapFrame, 2, "table");
-	assert(3, worldMapFrame.GetWidth and worldMapFrame.GetHeight, "Usage Message");
-	argcheck(icon, 3, "table");
-	assert(3, icon.SetPoint and icon.ClearAllPoints, "Usage Message");
-	argcheck(continent, 4, "number");
-	argcheck(zone, 5, "number", "nil");
-	argcheck(xPos, 6, "number");
-	argcheck(yPos, 7, "number");
-	
-	local C, Z = GetCurrentMapContinent(), GetCurrentMapZone();
-	local nX, nY = self:TranslateWorldMapPosition(continent, zone, xPos, yPos, C, Z);
-	
-	-- anchor and :Show() the icon if it is within the boundry of the current map, :Hide() it otherwise
-	if ( nX and nY and (0 < nX and nX <= 1) and (0 < nY and nY <= 1) ) then
-		icon:ClearAllPoints();
-		icon:SetPoint("CENTER", worldMapFrame, "TOPLEFT", nX * worldMapFrame:GetWidth(), -nY * worldMapFrame:GetHeight());
-		icon:Show();
-	else
-		icon:Hide();
-	end
-	return nX, nY;
-end
-
-
---------------------------------------------------------------------------------------------------------------
--- Handler Scripts
---------------------------------------------------------------------------------------------------------------
-
-function Astrolabe:OnEvent( frame, event )
-	if ( event == "MINIMAP_UPDATE_ZOOM" ) then
-		-- update minimap zoom scale
-		local Minimap = Minimap;
-		local curZoom = Minimap:GetZoom();
-		if ( GetCVar("minimapZoom") == GetCVar("minimapInsideZoom") ) then
-			if ( curZoom < 2 ) then
-				Minimap:SetZoom(curZoom + 1);
-			else
-				Minimap:SetZoom(curZoom - 1);
-			end
+function Astrolabe:PlaceIconOnWorldMap(frame, icon, c, z, x, y)
+	local map = self:GetMap(c, z)
+	local id = WorldMapFrame and WorldMapFrame:GetMapID()
+	if not map or not id or not frame or not x or not y then icon:Hide() return end
+	local current = self:GetMapByID(id)
+	local source, display = geometry(map), geometry(current)
+	local same = source and display and source.terrain == display.terrain and sameBounds(source, display)
+	if map.id ~= id and not same then
+		local parent = map
+		for i = 1, 5 do
+			if not parent or parent.parent == id then break end
+			parent = byID[parent.parent]
 		end
-		if ( GetCVar("minimapZoom")+0 == Minimap:GetZoom() ) then
-			self.minimapOutside = true;
+		local isParent = parent and parent.parent == id
+		if not isParent and not (current and current.z == 0 and current.c == c) then icon:Hide() return end
+		local left, right, top, bottom
+		if isParent then left, right, top, bottom = C_Map.GetMapRectOnMap(map.id, id) end
+		if left and right and top and bottom and left ~= right and top ~= bottom then
+			x, y = left + x * (right - left), top + y * (bottom - top)
 		else
-			self.minimapOutside = false;
+			local target = byID[id]
+			if not target then icon:Hide() return end
+			x, y = self:TranslateWorldMapPosition(c, z, x, y, target.c, target.z)
 		end
-		Minimap:SetZoom(curZoom);
-		
-		-- re-calculate all Minimap Icon positions
-		if ( frame:IsVisible() ) then
-			self:CalculateMinimapIconPositions(true);
-		end
-	
-	elseif ( event == "PLAYER_LEAVING_WORLD" ) then
-		frame:Hide(); -- yes, I know this is redunant
-		self:RemoveAllMinimapIcons(); --dump all minimap icons
-		-- TODO: when I uncouple the point buffer from Minimap drawing,
-		--       I should consider updating LastPlayerPosition here
-	
-	elseif ( event == "PLAYER_ENTERING_WORLD" ) then
-		frame:Show();
-		if not ( frame:IsVisible() ) then
-			-- do the minimap recalculation anyways if the OnShow script didn't execute
-			-- this is done to ensure the accuracy of information about icons that were 
-			-- inserted while the Player was in the process of zoning
-			self:CalculateMinimapIconPositions(true);
-		end
-	
-	elseif ( event == "ZONE_CHANGED_NEW_AREA" ) then
-		frame:Hide();
-		frame:Show();
-	
+	end
+	if not x or not y or x < 0 or x > 1 or y < 0 or y > 1 then icon:Hide() return end
+	local width, height, scale = frame:GetWidth(), frame:GetHeight(), frame:GetEffectiveScale()
+	if width <= 0 or height <= 0 or scale <= 0 then icon:Hide() return end
+	if not gathering then
+		local size = 12 * UIParent:GetEffectiveScale() / scale
+		icon:SetSize(size, size)
+	end
+	icon:ClearAllPoints()
+	icon:SetPoint("CENTER", frame, "TOPLEFT", width * x, -height * y)
+	icon:Show()
+	return x, y
+end
+
+function Astrolabe:OnEvent(frame, event)
+	self.positionTime = nil
+	if event == "PLAYER_LEAVING_WORLD" then
+		frame:Hide()
+		if gathering then self:RemoveAllMinimapIcons() end
+	elseif self.MinimapIconCount > 0 then
+		frame:Show()
+		self:CalculateMinimapIconPositions()
 	end
 end
 
-function Astrolabe:OnUpdate( frame, elapsed )
-	-- on-edge group changed call-backs
-	if ( self.IconsOnEdgeChanged ) then
-		self.IconsOnEdgeChanged = false;
-		for func in pairs(self.IconsOnEdge_GroupChangeCallbacks) do
-			pcall(func);
-		end
-	end
-	
-	self:UpdateMinimapIconPositions();
-end
-
-function Astrolabe:OnShow( frame )
-	-- set the world map to a zoom with a valid player position
-	if not ( self.WorldMapVisible ) then
-		SetMapToCurrentZone();
-	end
-	local C, Z = Astrolabe:GetCurrentPlayerPosition();
-	if not ( C and C >= 0 ) then
-		frame:Hide();
-		return
-	end
-	
-	-- re-calculate minimap icon positions (if needed)
-	if ( next(self.MinimapIcons) ) then
-		self:CalculateMinimapIconPositions(true);
-	else
-		-- needed so that the cycle doesn't overwrite an updated LastPlayerPosition
-		resetIncrementalUpdate = true;
-	end
-	
-	if ( self.MinimapIconCount <= 0 ) then
-		-- no icons left to manage
-		frame:Hide();
+function Astrolabe:OnUpdate(frame, elapsed)
+	frame.elapsed = (frame.elapsed or 0) + elapsed
+	if frame.elapsed < (self.MinimapUpdateTime or 0.1) / max(self.MinimapUpdateMultiplier, 0.01) then return end
+	frame.elapsed = 0
+	self:CalculateMinimapIconPositions()
+	if self.IconsOnEdgeChanged then
+		self.IconsOnEdgeChanged = false
+		for func in pairs(self.IconsOnEdge_GroupChangeCallbacks) do pcall(func) end
 	end
 end
 
-function Astrolabe:OnHide( frame )
-	-- dump the new icons cache here
-	-- a full update will performed the next time processing is re-actived
-	self:DumpNewIconsCache()
-end
-
--- called by AstrolabMapMonitor when all world maps are hidden
 function Astrolabe:AllWorldMapsHidden()
-	if ( IsLoggedIn() ) then
-		self.processingFrame:Hide();
-		self.processingFrame:Show();
-	end
+	self:CalculateMinimapIconPositions()
 end
 
-
---------------------------------------------------------------------------------------------------------------
--- Library Registration
---------------------------------------------------------------------------------------------------------------
-
-local function activate( newInstance, oldInstance )
-	if ( oldInstance ) then -- this is an upgrade activate
-		if ( oldInstance.DumpNewIconsCache ) then
-			oldInstance:DumpNewIconsCache()
-		end
-		for k, v in pairs(oldInstance) do
-			if ( type(v) ~= "function" and (not configConstants[k]) ) then
-				newInstance[k] = v;
-			end
-		end
-		-- sync up the current MinimapIconCount value
-		local iconCount = 0
-		for _ in pairs(newInstance.MinimapIcons) do
-			iconCount = iconCount + 1
-		end
-		newInstance.MinimapIconCount = iconCount
-		
-		Astrolabe = oldInstance;
-	else
-		local frame = CreateFrame("Frame");
-		newInstance.processingFrame = frame;
-		
-		newInstance.ContinentList = { GetMapContinents() };
-		for C in pairs(newInstance.ContinentList) do
-			local zones = { GetMapZones(C) };
-			newInstance.ContinentList[C] = zones;
-			for Z in ipairs(zones) do
-				SetMapZoom(C, Z);
-				zones[Z] = GetMapInfo();
-			end
-		end
+local function activate(instance, previous)
+	local frame = previous and previous.processingFrame or CreateFrame("Frame", nil, UIParent)
+	if previous then
+		if previous.DumpNewIconsCache then previous:DumpNewIconsCache() end
+		instance.MinimapIcons = previous.MinimapIcons
+		instance.IconsOnEdge = previous.IconsOnEdge
+		instance.MinimapIconCount = 0
+		for _ in pairs(instance.MinimapIcons) do instance.MinimapIconCount = instance.MinimapIconCount + 1 end
+		instance.MinimapUpdateTime = previous.MinimapUpdateTime
+		instance.MinimapUpdateMultiplier = previous.MinimapUpdateMultiplier or 1
+		instance.IconsOnEdge_GroupChangeCallbacks = previous.IconsOnEdge_GroupChangeCallbacks
 	end
-	configConstants = nil -- we don't need this anymore
-	
-	local frame = newInstance.processingFrame;
-	frame:Hide();
-	frame:SetParent("Minimap");
-	frame:UnregisterAllEvents();
-	frame:RegisterEvent("MINIMAP_UPDATE_ZOOM");
-	frame:RegisterEvent("PLAYER_LEAVING_WORLD");
-	frame:RegisterEvent("PLAYER_ENTERING_WORLD");
-	frame:RegisterEvent("ZONE_CHANGED_NEW_AREA");
-	frame:SetScript("OnEvent",
-		function( frame, event, ... )
-			Astrolabe:OnEvent(frame, event, ...);
-		end
-	);
-	frame:SetScript("OnUpdate",
-		function( frame, elapsed )
-			Astrolabe:OnUpdate(frame, elapsed);
-		end
-	);
-	frame:SetScript("OnShow",
-		function( frame )
-			Astrolabe:OnShow(frame);
-		end
-	);
-	frame:SetScript("OnHide",
-		function( frame )
-			Astrolabe:OnHide(frame);
-		end
-	);
-	
-	setmetatable(Astrolabe.MinimapIcons, MinimapIconsMetatable)
+	instance.processingFrame = frame
+	frame:Hide()
+	frame:SetParent(gathering and Minimap or UIParent)
+	frame:UnregisterAllEvents()
+	frame:RegisterEvent("MINIMAP_UPDATE_ZOOM")
+	frame:RegisterEvent("PLAYER_LEAVING_WORLD")
+	frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+	frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+	frame:SetScript("OnEvent", function(f, event) Astrolabe:OnEvent(f, event) end)
+	frame:SetScript("OnUpdate", function(f, elapsed) Astrolabe:OnUpdate(f, elapsed) end)
+	frame:SetScript("OnShow", gathering and function() Astrolabe:CalculateMinimapIconPositions() end or nil)
+	frame:SetScript("OnHide", nil)
 end
 
-DongleStub:Register(Astrolabe, activate)
 
 
 --------------------------------------------------------------------------------------------------------------
@@ -1830,29 +1461,9 @@ WorldMapSize = {
 	},
 }
 
-local zeroData;
-zeroData = { xOffset = 0, height = 0, yOffset = 0, width = 0, __index = function() return zeroData end };
-setmetatable(zeroData, zeroData);
-setmetatable(WorldMapSize, zeroData);
+buildCatalog()
+Astrolabe = DongleStub:Register(Astrolabe, activate)
+if Astrolabe.MinimapIconCount > 0 then Astrolabe.processingFrame:Show() end
 
-Astrolabe.ContinentList[12] = { "PRIME", "VIP" };
-Astrolabe.ContinentList[13] = { "GilneasSilverpineForest" };
-
-for continent, zones in pairs(Astrolabe.ContinentList) do
-	local mapData = WorldMapSize[continent];
-	local zoneData = rawget(mapData, "zoneData") or {};
-	for index, mapName in pairs(zones) do
-		if not ( zoneData[mapName] ) then
-			ChatFrame1:AddMessage("Astrolabe is missing data for "..select(index, GetMapZones(continent))..".");
-			zoneData[mapName] = zeroData;
-		end
-		mapData[index] = zoneData[mapName];
-		mapLocations[mapName] = mapLocations[mapName] or { continent, index };
-	end
-	mapData.zoneData = nil;
-end
-
-
--- register this library with AstrolabeMapMonitor, this will cause a full update if PLAYER_LOGIN has already fired
 local AstrolabeMapMonitor = DongleStub("AstrolabeMapMonitor");
 AstrolabeMapMonitor:RegisterAstrolabeLibrary(Astrolabe, LIBRARY_VERSION_MAJOR);

@@ -32,6 +32,32 @@ local _tr = Gatherer.Locale.Tr
 
 local mapTooltip = CreateFrame("GameTooltip", "GathererWorldMapTooltip", WorldMapFrame, "GameTooltipTemplate")
 
+function Gatherer.MapNotes.Attach(overlay)
+	local canvas = WorldMapFrame:GetCanvas()
+	overlay:ClearAllPoints()
+	overlay:SetParent(canvas)
+	overlay:SetAllPoints(canvas)
+	overlay:SetFrameLevel(canvas:GetFrameLevel() + 2)
+	local provider = CreateFromMixins(MapCanvasDataProviderMixin)
+	function provider:RefreshAllData()
+		Gatherer.MapNotes.Invalidate()
+		Gatherer.MapNotes.MapDraw()
+	end
+	provider.OnCanvasSizeChanged = provider.RefreshAllData
+	function provider:OnCanvasScaleChanged()
+		if not overlay:IsVisible() then return end
+		local size = Gatherer.Config.GetSetting("mainmap.iconsize") / self:GetMap():GetCanvasScale()
+		for _, group in ipairs(overlay) do
+			if group:IsShown() then
+				for _, note in ipairs(group) do
+					if note:IsShown() then note:SetSize(size, size) end
+				end
+			end
+		end
+	end
+	WorldMapFrame:AddDataProvider(provider)
+end
+
 function Gatherer.MapNotes.Enable()
 	Gatherer.Config.SetSetting("mainmap.enable", true)
 	Gatherer.MapNotes.Update()
@@ -99,9 +125,9 @@ function Gatherer.MapNotes.MapDraw()
 	drawnContinent, drawnZone, drawnChanges = mapContinent, mapZone, changes
 	
 	local opacity = setting("mainmap.opacity") / 100
-	local iconsize = setting("mainmap.iconsize")
+	local iconsize = setting("mainmap.iconsize") / WorldMapFrame:GetCanvasScale()
 	local tooltip = setting("mainmap.tooltip.enable")
-	local mapWidth, mapHeight = WorldMapButton:GetWidth(), WorldMapButton:GetHeight()
+	local mapWidth, mapHeight = GathererMapOverlayParent:GetSize()
 	if ( Gatherer.Storage.HasDataOnZone(mapContinent, mapZone) ) then
 		for nodeId, gatherType, num in Gatherer.Storage.ZoneGatherNames(mapContinent, mapZone) do
 			if ( Gatherer.Config.DisplayFilter_MainMap(nodeId) ) then
@@ -123,14 +149,11 @@ function Gatherer.MapNotes.MapDraw()
 						mainNote.id = nodeId
 						mainNote.index = index
 
-						if (tooltip and not mainNote:IsMouseEnabled()) then
-							mainNote:EnableMouse(true)
-						elseif (not tooltip and mainNote:IsMouseEnabled()) then
-							mainNote:EnableMouse(false)
-						end
-						
+						mainNote:SetMouseClickEnabled(false)
+						mainNote:SetMouseMotionEnabled(tooltip)
+
 						mainNote:ClearAllPoints()
-						mainNote:SetPoint("CENTER", WorldMapButton, "TOPLEFT", xPos * mapWidth, -yPos * mapHeight)
+						mainNote:SetPoint("CENTER", GathererMapOverlayParent, "TOPLEFT", xPos * mapWidth, -yPos * mapHeight)
 						mainNote:Show()
 					else
 						break

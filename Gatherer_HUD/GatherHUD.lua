@@ -52,14 +52,14 @@ function lib.Load( self )
 	frame.base = Gatherer_Hud_Base
 	frame.heat = Gatherer_Hud_Heat
 
-	this:RegisterEvent("PLAYER_ENTER_COMBAT")
-	this:RegisterEvent("PLAYER_LEAVE_COMBAT")
+	self:RegisterEvent("PLAYER_REGEN_DISABLED")
+	self:RegisterEvent("PLAYER_REGEN_ENABLED")
 end
 
 function lib.ProcessGameEvent( event )
-	if event == "PLAYER_ENTER_COMBAT" then
+	if event == "PLAYER_REGEN_DISABLED" then
 		private.inCombat = 1;
-	elseif event == "PLAYER_LEAVE_COMBAT" then
+	elseif event == "PLAYER_REGEN_ENABLED" then
 		private.inCombat = nil;
 	end
 end
@@ -200,15 +200,10 @@ function lib.Render()
 	frame:Show()
 
 	local d, dx, dy, node, pct, angle, newangle, newsize, newalpha
-	local pc, pz, px, py = unpack(Astrolabe.LastPlayerPosition)
-	if not ( Astrolabe.processingFrame:IsShown() ) then
-		local mx, my = GetPlayerMapPosition("player")
-		if ( mx > 0 or my > 0 ) then
-			local c, z, x, y = Astrolabe:GetCurrentPlayerPosition()
-			if ( c and c >= 0 ) then
-				pc, pz, px, py = c, z, x, y
-			end
-		end
+	local pc, pz, px, py = Astrolabe:GetCurrentPlayerPosition()
+	if not pz then
+		hideFrame()
+		return
 	end
 
 	local _, xScale, yScale = Astrolabe:ComputeDistance(pc, pz, 0,0, pc, pz, 1,1)
@@ -252,7 +247,7 @@ function lib.Render()
 		return
 	end
 
-	local facing = GetPlayerFacing()
+	local facing = GetPlayerFacing() or 0
 	if ( not private.dirty and pc == private.lastC and pz == private.lastZ and px == private.lastX and py == private.lastY and facing == private.lastFacing ) then
 		return
 	end
@@ -271,7 +266,7 @@ function lib.Render()
 		node = private.nodes[i]
 		d, dx, dy = Astrolabe:ComputeDistance(pc, pz, px, py, node.c, node.z, node.x, node.y);
 
-		if d and dx and dy then
+		if pc == node.c and pz == node.z and d and dx and dy then
 			angle = math.atan2(dx, -dy)
 			newangle = angle + facing
 
@@ -304,6 +299,8 @@ function lib.Render()
 			elseif node.tex:IsVisible() then
 				node.tex:Hide()
 			end
+		else
+			node.tex:Hide()
 		end
 	end
 	for i = private.curNode+1, private.maxNode do

@@ -11,7 +11,7 @@ local function filterFunction(parameter, continent, zone, nodeid, index, x,y, co
 		local cdata = Gatherer.Util.ZoneNames[continent]
 		if (cdata and cdata[zone]) then
 			local zoneName = tostring(cdata[0] or "") .. " " .. tostring(cdata[zone] or "")
-			if (zoneName:lower():find(parameter:lower(), 1, true)) then return true end
+			if (utf8.lower(zoneName):find(utf8.lower(parameter), 1, true)) then return true end
 		end
 	end
 	return false

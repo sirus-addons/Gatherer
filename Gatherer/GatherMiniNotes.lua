@@ -50,6 +50,8 @@ function Gatherer.MiniNotes.Show()
 		else
 			GatherMiniNoteUpdateFrame:Show()
 		end
+	else
+		Gatherer.MiniNotes.Hide()
 	end
 end
 
@@ -79,10 +81,6 @@ end
 
 function Gatherer.MiniNotes.UpdateMinimapNotes(timeDelta, force)
 	local setting = Gatherer.Config.GetSetting
-	
-	if ( Astrolabe.WorldMapVisible and (not Astrolabe:GetCurrentPlayerPosition()) ) then
-		return
-	end
 	
 	if not ( setting("minimap.enable") ) then
 		Gatherer.MiniNotes.Hide()
@@ -114,7 +112,12 @@ function Gatherer.MiniNotes.UpdateMinimapNotes(timeDelta, force)
 	if ( updateNodes ) then
 		local c, z, px, py = Gatherer.Util.GetPositionInCurrentZone()
 		if ( not (c and z and px and py) ) or ( c <= 0 ) or ( z <= 0 ) then
-			Gatherer.MiniNotes.Hide()
+			numNotesUsed = 0
+			for _, note in ipairs(Gatherer.MiniNotes.Notes) do
+				Astrolabe:RemoveIconFromMinimap(note)
+			end
+			if Gatherer_HUD then Gatherer_HUD.BeginUpdate() end
+			checkDiff = Gatherer.Var.NoteCheckInterval - 1
 			return
 		end
 		

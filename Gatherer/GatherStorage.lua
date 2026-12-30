@@ -38,7 +38,7 @@ local SOURCE = 6
 local dbVersion = 3
 
 local globalName = "GatherItems"
-local data
+local data = { dbVersion = dbVersion }
 
 local corruptData = false
 
@@ -50,23 +50,24 @@ local validGatherTypes = {
 	HERB = "HERB",
 	OPEN = "OPEN",
 }
-function lib.AddNode(nodeName, gatherType, continent, zone, gatherX, gatherY, source, incrementCount)
-	if not (continent and zone and gatherX and gatherY) then return end
+local function validPoint(x, y)
+	return type(x) == "number" and type(y) == "number" and x > 0 and x <= 1 and y > 0 and y <= 1
+end
+
+function lib.AddNode(nodeName, gatherType, continent, zone, gatherX, gatherY, source, incrementCount, importing)
 	local zoneToken = Gatherer.ZoneTokens.GetZoneToken(continent, zone)
 	zone = Gatherer.ZoneTokens.GetZoneIndex(continent, zone)
-	
-	if not ( (continent > 0) and zoneToken and (gatherX > 0) and (gatherY > 0) ) then return end
-	
-	local gatherType = validGatherTypes[gatherType]
+	gatherType = gatherType or Gatherer.Nodes.Objects[nodeName]
+	if not (zoneToken and zone and validPoint(gatherX, gatherY)) then return end
+	if not validGatherTypes[gatherType] or Gatherer.Nodes.Objects[nodeName] ~= gatherType then return end
+	if source and type(source) ~= "string" then return end
 
 	if not (data[continent]) then data[continent] = { }; end
 	if not (data[continent][zoneToken]) then data[continent][zoneToken] = { }; end
 	if not (data[continent][zoneToken][nodeName]) then data[continent][zoneToken][nodeName] = { gtype = gatherType }; end
 	local gatherTable = data[continent][zoneToken][nodeName]
+	if type(gatherTable) ~= "table" then return end
 
-	if not ( gatherType ) then
-		gatherType = Gatherer.Nodes.Objects[nodeName]
-	end
 	if not ( gatherTable.gtype ) then
 		gatherTable.gtype = gatherType
 	end
@@ -95,7 +96,7 @@ function lib.AddNode(nodeName, gatherType, continent, zone, gatherX, gatherY, so
 
 		if isImport then return end
 
-		local count = node[COUNT]
+		local count = tonumber(node[COUNT]) or 0
 
 		gatherX = (gatherX + (node[POS_X] * count)) / (count + 1)
 		gatherY = (gatherY + (node[POS_Y] * count)) / (count + 1)
@@ -124,14 +125,13 @@ function lib.AddNode(nodeName, gatherType, continent, zone, gatherX, gatherY, so
 	node[POS_X] = gatherX
 	node[POS_Y] = gatherY
 	if ( incrementCount ) then
-		node[COUNT] = node[COUNT] + 1
+		node[COUNT] = (tonumber(node[COUNT]) or 0) + 1
 	end
 
-	local now = time()
-
-	node[HARVESTED] = now
-	if (not node[SOURCE]) then
-		node[INSPECTED] = now
+	if not importing then
+		local now = time()
+		node[HARVESTED] = now
+		if not node[SOURCE] then node[INSPECTED] = now end
 	end
 
 	lib.ChangeCount = lib.ChangeCount + 1
@@ -155,7 +155,7 @@ local function removeNode( gatherData, index, playerName )
 		if ( source and source:find(",", 1, true) ) then
 			local kept = {}
 			for _, name in ipairs({ strsplit(",", source) }) do
-				if ( name ~= playerName ) then
+				if Gatherer.Comm.PlayerKey(name) ~= Gatherer.Comm.PlayerKey(playerName) then
 					kept[#kept + 1] = name
 				end
 			end
@@ -163,7 +163,7 @@ local function removeNode( gatherData, index, playerName )
 				remove = false
 				nodeData[SOURCE] = table.concat(kept, ",")
 			end
-		elseif ( source ~= playerName ) then
+		elseif Gatherer.Comm.PlayerKey(source) ~= Gatherer.Comm.PlayerKey(playerName) then
 			remove = false
 		
 		end
@@ -230,7 +230,7 @@ end
 
 function lib.HasDataOnZone( continent, zone )
 	zone = Gatherer.ZoneTokens.GetZoneToken(continent, zone)
-	if ( lib.HasDataOnContinent(continent) and data[continent][zone] ) then
+	if lib.HasDataOnContinent(continent) and type(data[continent][zone]) == "table" then
 		return true
 	else
 		return false
@@ -238,7 +238,7 @@ function lib.HasDataOnZone( continent, zone )
 end
 
 function lib.HasDataOnContinent( continent )
-	if ( data[continent] ) then
+	if Gatherer.ZoneTokens.Tokens[continent] and type(data[continent]) == "table" then
 		return true
 	else
 		return false
@@ -247,7 +247,7 @@ end
 
 function lib.IsGatherInZone( continent, zone, gatherName )
 	zone = Gatherer.ZoneTokens.GetZoneToken(continent, zone)
-	if ( lib.HasDataOnZone(continent, zone) and data[continent][zone][gatherName] ) then
+	if lib.HasDataOnZone(continent, zone) and type(data[continent][zone][gatherName]) == "table" then
 		return true
 	else
 		return false
@@ -256,7 +256,7 @@ end
 
 function lib.GetGatherCountsForZone( continent, zone, gatherName )
 	zone = Gatherer.ZoneTokens.GetZoneToken(continent, zone)
-	if ( data[continent] and data[continent][zone] and data[continent][zone][gatherName] ) then
+	if lib.IsGatherInZone(continent, zone, gatherName) then
 		return table.getn(data[continent][zone][gatherName])
 	else
 		return 0
@@ -273,11 +273,9 @@ function lib.GetNodeCountsByGatherType( continent, zone )
 
 	if ( lib.HasDataOnZone(continent, zone) ) then
 		for gather, nodes in pairs(data[continent][zone]) do
-			local gtype = nodes.gtype
-			if ( nodeCountsByType[gtype] ) then
-				nodeCountsByType[gtype] = nodeCountsByType[gtype] + table.getn(nodes)
-			else
-				nodeCountsByType.unknown = nodeCountsByType.unknown + table.getn(nodes)
+			local gtype = Gatherer.Nodes.Objects[gather] or "unknown"
+			if type(nodes) == "table" then
+				nodeCountsByType[gtype] = nodeCountsByType[gtype] + #nodes
 			end
 		end
 	end
@@ -393,7 +391,8 @@ do
 	function lib.GetAreaIndices( continent )
 		local dataTable
 
-		if ( continent and lib.HasDataOnContinent(continent) ) then
+		if continent then
+			if not lib.HasDataOnContinent(continent) then return EmptyIterator end
 			dataTable = data[continent]
 		else
 			dataTable = data
@@ -428,6 +427,9 @@ do
 		if not ( state ) then return end;
 
 		local gatherName, gatherNodesTable = next(state.table, lastGatherName)
+		while gatherName and (not Gatherer.Nodes.Objects[gatherName] or type(gatherNodesTable) ~= "table") do
+			gatherName, gatherNodesTable = next(state.table, gatherName)
+		end
 		if not ( gatherName ) then
 			releaseWorkTablePair(stateIndex)
 			return;
@@ -547,10 +549,10 @@ do
 		local count = 0
 		local zoneData = data[continent][zoneToken]
 		for gatherName, nodesList in pairs(zoneData) do
-			if ( (filter == true) or filter(gatherName, nodesList.gtype) ) then
+			if type(nodesList) == "table" and Gatherer.Nodes.Objects[gatherName] and (filter == true or filter(gatherName, nodesList.gtype)) then
 				for index, nodeData in ipairs(nodesList) do
 					local nodeX, nodeY = nodeData[POS_X], nodeData[POS_Y]
-					if ( (nodeX ~= 0) and (nodeY ~= 0) ) then
+					if validPoint(nodeX, nodeY) then
 						local dist = Gatherer.Util.ZoneDistance(continent, zone, xPos, yPos, nodeX, nodeY)
 						if ( (maxDist == 0) or (dist < maxDist) ) then
 							count = count + 1
@@ -614,101 +616,78 @@ do
 
 end
 
+local MergeNode
+local function NormalizeZones(continent, zones)
+	local pending = {}
+	for zone, records in pairs(zones) do
+		local token = Gatherer.ZoneTokens.GetZoneToken(continent, zone) or Gatherer.ZoneTokens.GetTokenFromFileName(continent, zone)
+		if token and Gatherer.ZoneTokens.GetZoneIndex(continent, token) and type(records) == "table" then
+			for id, nodes in pairs(records) do
+				local key = Gatherer.Nodes.ReMappings[id] or Gatherer.Util.GetNodeID(id) or id
+				local gatherType = Gatherer.Nodes.Objects[key]
+				if gatherType and type(nodes) == "table" then
+					nodes.gtype = gatherType
+					for _, node in ipairs(nodes) do
+						if type(node) == "table" then
+							node[COUNT] = tonumber(node[COUNT]) or 0
+							node[HARVESTED] = tonumber(node[HARVESTED]) or 0
+							node[INSPECTED] = tonumber(node[INSPECTED]) or 0
+						end
+					end
+					if zone ~= token or key ~= id then
+						pending[#pending + 1] = { token, key, nodes }
+						records[id] = nil
+					end
+				end
+			end
+			if not next(records) then zones[zone] = nil end
+		end
+	end
+	for _, entry in ipairs(pending) do
+		local token, id, nodes = unpack(entry)
+		zones[token] = zones[token] or {}
+		if not zones[token][id] then
+			zones[token][id] = nodes
+		else
+			for _, point in ipairs(nodes) do
+				MergeNode(id, nodes.gtype, continent, token, unpack(point, 1, 6))
+			end
+		end
+	end
+end
+
 local eventFrame = CreateFrame("Frame")
 
 eventFrame:RegisterEvent("ADDON_LOADED")
-eventFrame:RegisterEvent("PLAYER_LOGIN")
 eventFrame:RegisterEvent("PLAYER_LOGOUT")
 eventFrame.UnregisterEvent = function() end
 
 eventFrame:SetScript("OnEvent", function( frame, event, arg1 )
 	if ( event == "ADDON_LOADED" and strlower(arg1) == "gatherer" ) then
 		local savedData = getglobal(globalName)
-		if ( savedData ) then
-			getfenv(0)[globalName] = nil
-			if ( savedData.dbVersion == nil ) then
-				savedData.dbVersion = 0
-			end
-			if ( type(savedData.dbVersion) == "number" ) then
-				if ( dbVersion == savedData.dbVersion ) then
-					data = savedData
-					
-					local needImport = false
-					local dataToImport = { dbVersion = dbVersion }
-					
-					local checkToken = Gatherer.ZoneTokens.GetTokenFromFileName
-					for continent, contData in pairs(data) do
-						if ( type(contData) == "table" ) then
-							for zoneToken, zoneData in pairs(contData) do
-								local token = checkToken(continent, zoneToken)
-								if ( token and token ~= zoneToken ) then
-									needImport = true
-									if not (dataToImport[continent]) then dataToImport[continent] = { }; end
-									dataToImport[continent][token] = data[continent][zoneToken]
-									data[continent][zoneToken] = nil
-								end
-							end
-						end
-					end
-					
-					if ( Gatherer.Nodes.ReMappings ) then
-						local remap = Gatherer.Nodes.ReMappings
-						for continent, contData in pairs(data) do
-							if ( type(contData)=="table" and type(continent)=="number" ) then
-								for zoneToken, zoneData in pairs(contData) do
-									for nodeId, nodes in pairs(zoneData) do
-										if ( remap[nodeId] ) then
-											needImport = true
-											if not (dataToImport[continent]) then dataToImport[continent] = { }; end
-											if not (dataToImport[continent][zoneToken]) then dataToImport[continent][zoneToken] = { }; end
-											dataToImport[continent][zoneToken][nodeId] = nodes
-											data[continent][zoneToken][nodeId] = nil
-										end
-									end
-								end
-							end
-						end
-					end
-					
-					if ( needImport ) then
-						lib.ImportDatabase(dataToImport)
-					end
-					
-				else
-					lib.ClearDatabase()
-					data.setAsideDatabases = savedData.setAsideDatabases or {}
-					savedData.setAsideDatabases = nil
-					table.insert(data.setAsideDatabases, savedData)
-					StaticPopup_Show("GATHERER_DATABASE_TOO_NEW")
-				
+		if not savedData then
+			lib.ClearDatabase()
+		elseif type(savedData) ~= "table" or (savedData.dbVersion ~= nil and type(savedData.dbVersion) ~= "number") then
+			corruptData = true
+			StaticPopup_Show("GATHERER_INVALID_DATABASE_VERSION")
+			lib.ClearDatabase()
+		elseif dbVersion == savedData.dbVersion then
+			data = savedData
+			for continent, zones in pairs(data) do
+				if type(continent) == "number" and type(zones) == "table" then
+					NormalizeZones(continent, zones)
 				end
-			else
-				StaticPopup_Show("GATHERER_INVALID_DATABASE_VERSION")
-				getfenv(0)[globalName] = savedData
-				corruptData = true
-				lib.ClearDatabase()
 			end
 		else
-			lib.ClearDatabase();
-		end
-
-	elseif ( event == "PLAYER_LOGIN" ) then
-		local validObjects = Gatherer.Nodes.Objects
-		for continent, contData in pairs(data) do
-			if ( type(contData)=="table" and type(continent)=="number" ) then
-				for zoneToken, zoneData in pairs(contData) do
-					for nodeId in pairs(zoneData) do
-						if not ( validObjects[nodeId] ) then
-							zoneData[nodeId] = nil
-						end
-					end
-					if not ( next(zoneData) ) then
-						contData[zoneToken] = nil
-					end
-				end
-				if not ( next(contData) ) then
-					data[continent] = nil
-				end
+			lib.ClearDatabase()
+			data.setAsideDatabases = savedData.setAsideDatabases or {}
+			savedData.setAsideDatabases = nil
+			table.insert(data.setAsideDatabases, savedData)
+			local version = savedData.dbVersion
+			if version == 2 or version == 4 or version == 5 then
+				lib.ImportDatabase(savedData)
+			else
+				StaticPopup_Show("GATHERER_DATABASE_TOO_NEW")
 			end
 		end
 
@@ -749,27 +728,16 @@ local function processImportedSourceField( ... )
 	end
 end
 
-local function MergeNode(gather, gatherType, continent, zone, gatherX, gatherY, count, harvested, inspected, source)
-	if not ( gather and gatherType and continent and zone and gatherX and gatherY ) then
-		return
-	end
-	local index = lib.AddNode(gather, gatherType, continent, zone, gatherX, gatherY, (source or "IMPORTED"), false)
-	if not ( index ) then return end
-	local zone = Gatherer.ZoneTokens.GetZoneToken(continent, zone)
+MergeNode = function(gather, gatherType, continent, zone, gatherX, gatherY, count, harvested, inspected, source)
+	gather = Gatherer.Nodes.ReMappings[gather] or Gatherer.Util.GetNodeID(gather) or gather
+	zone = Gatherer.ZoneTokens.GetZoneToken(continent, zone) or Gatherer.ZoneTokens.GetTokenFromFileName(continent, zone)
+	if not zone or not Gatherer.Nodes.Objects[gather] then return end
+	local index = lib.AddNode(gather, gatherType, continent, zone, gatherX, gatherY, source or "IMPORTED", false, true)
+	if not index then return end
 	local node = data[continent][zone][gather][index]
-	if ( count ) then
-		node[COUNT] = node[COUNT] + count
-	end
-	if ( harvested ) then
-		node[HARVESTED] = harvested
-	else
-		node[HARVESTED] = 0
-	end
-	if ( inspected ) then
-		node[INSPECTED] = inspected
-	else
-		node[INSPECTED] = 0
-	end
+	node[COUNT] = node[COUNT] + math.max(tonumber(count) or 0, 0)
+	node[HARVESTED] = math.max(node[HARVESTED] or 0, tonumber(harvested) or 0)
+	node[INSPECTED] = math.max(node[INSPECTED] or 0, tonumber(inspected) or 0)
 	if ( node[SOURCE] and node[SOURCE] ~= "IMPORTED" and node[SOURCE] ~= "REQUIRE" ) then
 		node[SOURCE] = processImportedSourceField(string.split(",", node[SOURCE]))
 	end

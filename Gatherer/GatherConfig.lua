@@ -82,8 +82,9 @@ local function getDefault(setting)
 
 	for _, data in pairs(Gatherer.Plugins.Registrations) do
 		local func = data.defaults
-		if ( func and func(setting) ) then
-			return func(setting)
+		if func then
+			local value = func(setting)
+			if value ~= nil then return value end
 		end
 	end
 end
@@ -146,7 +147,7 @@ local function getUserProfile()
 			profileName = "Default"
 			SETTINGS[getUserSig()] = "Default"
 		end
-		if profileName == "Default" then
+		if not SETTINGS["profile."..profileName] then
 			SETTINGS["profile."..profileName] = {}
 		end
 	end
@@ -184,55 +185,67 @@ local function registerProfile( value )
 	table.sort(profiles)
 end
 
-local function setter(setting, value)
+local function hasProfile(name)
+	local key = utf8.lower(name)
+	if key == "default" or Gatherer.Settings["profile."..name] ~= nil then return true end
+	for _, entry in ipairs(Gatherer.Settings.profiles or {}) do
+		if utf8.lower(strtrim(entry)) == key then return true end
+	end
+	return false
+end
+
+local function setter(setting, value, confirmation)
 	local SETTINGS = Gatherer.Settings
 	local a,b,c = strsplit(".", setting)
 	if (a == "profile") then
 		local gui = Gatherer.Config.Gui
-		if (setting == "profile.save") then
-			value = gui.elements["profile.name"]:GetText()
-			if ( value == "" ) then return end
-
-			SETTINGS["profile."..value] = {}
-			SETTINGS[getUserSig()] = value
-			registerProfile(value)
-			DEFAULT_CHAT_FRAME:AddMessage(_trL("Saved profile: ")..value)
-		elseif (setting == "profile.copy") then
-			value = gui.elements["profile.name"]:GetText()
-			if ( value == "" ) then return end
-
+		if setting == "profile.name" then return end
+		if setting == "profile.save" or setting == "profile.copy" then
+			value = strtrim(gui.elements["profile.name"]:GetText())
+			if value == "" then return end
+			if hasProfile(value) then
+				DEFAULT_CHAT_FRAME:AddMessage(_trL("A profile with this name already exists."))
+				return
+			end
 			local copy = {}
-			deepCopy(SETTINGS["profile."..getUserProfileName()] or {}, copy)
+			if setting == "profile.copy" then deepCopy(getUserProfile(), copy) end
 			SETTINGS["profile."..value] = copy
 			SETTINGS[getUserSig()] = value
 			registerProfile(value)
 			DEFAULT_CHAT_FRAME:AddMessage(_trL("Saved profile: ")..value)
 		elseif (setting == "profile.delete") then
 			value = gui.elements["profile"].value
-
-			if (value) then
-				cleanse(SETTINGS["profile."..value])
-				SETTINGS["profile."..value] = nil
-				local profiles = SETTINGS["profiles"]
-				if (profiles) then
-					for pos, name in ipairs(profiles) do
-						if (name == value and name ~= "Default") then
-							table.remove(profiles, pos)
-						end
-					end
-				end
-				if (getUserProfileName() == value) then
-					SETTINGS[getUserSig()] = 'Default'
-				end
-				DEFAULT_CHAT_FRAME:AddMessage(_trL("Deleted profile: ")..value)
+			if not value or value ~= getUserProfileName() then return end
+			if value == "Default" then
+				DEFAULT_CHAT_FRAME:AddMessage(_trL("The default profile cannot be deleted."))
+				return
 			end
+			local source = SETTINGS["profile."..value]
+			if not source or not gui.elements["profile"]:IsVisible() then return end
+			if not confirmation then
+				StaticPopup_Show("GATHERER_DELETE_PROFILE", value, nil, { name = value, source = source })
+				return
+			end
+			if confirmation.name ~= value or confirmation.source ~= source then return end
+			SETTINGS["profile."..value] = nil
+			local profiles = SETTINGS["profiles"] or {}
+			for pos = #profiles, 1, -1 do
+				if profiles[pos] == value then table.remove(profiles, pos) end
+			end
+			for key, selected in pairs(SETTINGS) do
+				if selected == value and type(key) == "string" and key:match("^users%.") then
+					SETTINGS[key] = "Default"
+				end
+			end
+			DEFAULT_CHAT_FRAME:AddMessage(_trL("Deleted profile: ")..value)
 		elseif (setting == "profile") then
 			value = gui.elements["profile"].value
-
+			if not value or value ~= "Default" and not SETTINGS["profile."..value] then return end
 			SETTINGS[getUserSig()] = value
 			DEFAULT_CHAT_FRAME:AddMessage(_trL("Changing profile: ")..value)
 		end
 
+		if not confirmation then StaticPopup_Hide("GATHERER_DELETE_PROFILE") end
 		activeProfile = nil
 		gui:Refresh()
 		Gatherer.MiniIcon.Reposition()
@@ -263,7 +276,7 @@ local function setter(setting, value)
 
 	if ( a == "plugin" ) then
 		if ( (c == "enable") and value ) then
-			Gatherer.Plugins.LoadPlugin(b:lower())
+			Gatherer.Plugins.LoadPlugin(b:lower(), true)
 		end
 		local func = Gatherer.Plugins.ConfigUpdateFunctions[b]
 		if ( func ) then
@@ -278,6 +291,19 @@ local function setter(setting, value)
 		Gatherer.MiniIcon.Update()
 	end
 end
+
+StaticPopupDialogs["GATHERER_DELETE_PROFILE"] = {
+	text = _trL("Delete profile %s?"),
+	button1 = DELETE,
+	button2 = CANCEL,
+	OnAccept = function(_, data)
+		if data then setter("profile.delete", nil, data) end
+	end,
+	timeout = 0,
+	whileDead = true,
+	hideOnEscape = true,
+}
+
 function SetSetting(...)
 	local gui = Gatherer.Config.Gui
 	setter(...)
@@ -417,8 +443,9 @@ function MakeGuiConfig()
 	gui:AddControl(id, "Header",     0,    _trL("Setup, configure and edit profiles"))
 	gui:AddControl(id, "Subhead",    0,    _trL("Activate a current profile"))
 	gui:AddControl(id, "Selectbox",  0, 1, "profile.profiles", "profile")
-	gui:AddControl(id, "Button",     0, 1, "profile.delete", _trL("Delete"))
-	gui:AddControl(id, "Subhead",    0,    _trL("Create or replace a profile"))
+	local remove = gui:AddControl(id, "Button", 0, 1, "profile.delete", _trL("Delete"))
+	remove:HookScript("OnHide", function() StaticPopup_Hide("GATHERER_DELETE_PROFILE") end)
+	gui:AddControl(id, "Subhead",    0,    _trL("Create a profile"))
 	gui:AddControl(id, "Text",       0, 1, "profile.name", _trL("New profile name:"))
 	gui:AddControl(id, "Button",     0, 1, "profile.save", _trL("Create new"))
 	gui:AddControl(id, "Button",     0, 1, "profile.copy", _trL("Create copy"))
@@ -658,12 +685,13 @@ SharingBlacklist = {}
 SelectedIgnore = 1
 LastIgnoredPlayer = nil
 
-function SharingBlacklist_IsPlayerIgnored( name )
-	if ( SharingBlacklist[name] ) then
-		return true
-	else
-		return false
+function SharingBlacklist_IsPlayerIgnored(name)
+	if SharingBlacklist[name] then return true end
+	local key = Gatherer.Comm.PlayerKey(name)
+	for _, entry in ipairs(SharingBlacklist) do
+		if Gatherer.Comm.PlayerKey(entry) == key then return true end
 	end
+	return false
 end
 
 function SharingBlacklist_Update()
@@ -738,7 +766,7 @@ function SharingBlacklist_Add( name )
 	name = utf8.upper(utf8.sub(name, 1, 1))..utf8.sub(name, 2)
 	local currentSelection = SharingBlacklist[SelectedIgnore]
 
-	if not ( SharingBlacklist[name] ) then
+	if not SharingBlacklist_IsPlayerIgnored(name) then
 		table.insert(SharingBlacklist, name)
 		LastIgnoredPlayer = name
 		StaticPopup_Show("GATHERER_REMOVE_BLACKLISTED_NODES")
@@ -782,6 +810,7 @@ function SharingBlacklist_RemoveBlacklistedNodes()
 		if ( numRemoved > 0 ) then
 			PlaySound("igQuestLogAbandonQuest");
 			Gatherer.MiniNotes.ForceUpdate()
+			Gatherer.MapNotes.MapDraw()
 			StaticPopup_Show("GATHERER_REMOVED_NODE_COUNT", numRemoved)
 		end
 	end
@@ -796,7 +825,7 @@ function SharingBlacklist_CountBlacklistedNodes()
 			for i, zone in storage.GetAreaIndices(continent) do
 				for gatherId in storage.ZoneGatherNames(continent, zone) do
 					for _, _, _, _, _, _, source in storage.ZoneGatherNodes( continent, zone, gatherId ) do
-						if ( source == LastIgnoredPlayer ) then
+						if Gatherer.Comm.PlayerKey(source) == Gatherer.Comm.PlayerKey(LastIgnoredPlayer) then
 							count = count + 1
 						end
 					end
@@ -813,24 +842,23 @@ StaticPopupDialogs["GATHERER_ADD_SHARING_IGNORE"] = {
 	button2 = _trL("CANCEL"),
 	hasEditBox = 1,
 	maxLetters = 12,
-	OnAccept = function()
-		local editBox = getglobal(this:GetParent():GetName().."EditBox");
-		SharingBlacklist_Add(editBox:GetText());
+	OnAccept = function(self)
+		SharingBlacklist_Add(self.editBox:GetText())
 	end,
-	OnShow = function()
-		getglobal(this:GetName().."EditBox"):SetFocus();
+	OnShow = function(self)
+		self.editBox:SetFocus()
 	end,
-	OnHide = function()
-		ChatEdit_FocusActiveWindow();
-		getglobal(this:GetName().."EditBox"):SetText("");
+	OnHide = function(self)
+		ChatEdit_FocusActiveWindow()
+		self.editBox:SetText("")
 	end,
-	EditBoxOnEnterPressed = function()
-		local name = getglobal(this:GetParent():GetName().."EditBox"):GetText();
-		this:GetParent():Hide();
-		SharingBlacklist_Add(name);
+	EditBoxOnEnterPressed = function(self)
+		local name = self:GetText()
+		self:GetParent():Hide()
+		SharingBlacklist_Add(name)
 	end,
-	EditBoxOnEscapePressed = function()
-		this:GetParent():Hide();
+	EditBoxOnEscapePressed = function(self)
+		self:GetParent():Hide()
 	end,
 	timeout = 0,
 	exclusive = 1,

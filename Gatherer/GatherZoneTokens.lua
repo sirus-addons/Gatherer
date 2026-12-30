@@ -127,30 +127,35 @@ local FileNameToTokenMap = {
 
 Tokens = {}
 
-local unrecognizedZones = {}
-
+local tokenLocations = {}
 for continent, zones in pairs(Astrolabe.ContinentList) do
-	local fileTokenMap = FileNameToTokenMap[continent];
-	local tokenMap = {}
-	for index, mapName in pairs(zones) do
-		if not ( fileTokenMap and fileTokenMap[mapName] ) then
-			tokenMap[index] = mapName;
-			tokenMap[mapName] = index
-			table.insert(unrecognizedZones, (select(index, GetMapZones(continent))))
-		else
-			tokenMap[index] = fileTokenMap[mapName];
-			tokenMap[fileTokenMap[mapName]] = index;
-		end
+	local aliases, tokenMap = FileNameToTokenMap[continent], {}
+	for index, mapName in ipairs(zones) do
+		local token = aliases and aliases[mapName] or mapName
+		tokenMap[index], tokenMap[token] = token, index
+		tokenLocations[token] = { continent, index }
 	end
 	Tokens[continent] = tokenMap
 end
 
-if ( next(unrecognizedZones) ) then
-	local zoneList = string.join(", ", unpack(unrecognizedZones))
-	Gatherer.Var.UnknownZones = zoneList
-end
-unrecognizedZones = nil
+local unchangedAreas = {
+	AZUREMYST_ISLE = true, BLOODMYST_ISLE = true, EXODAR = true,
+	EVERSONG_WOODS = true, GHOSTLANDS = true, SILVERMOON = true, QUEL_DANAS = true,
+}
 
+function ResolveZone(token)
+	local location = tokenLocations[token]
+	local continent, zone
+	if location then
+		continent, zone = location[1], location[2]
+	elseif tonumber(token) then
+		continent, zone = Astrolabe:MapToZone(tonumber(token))
+	end
+	if not zone then return end
+	if continent == 3 or continent == 4 or unchangedAreas[Tokens[continent][zone]] then
+		return continent, zone
+	end
+end
 
 function GetZoneToken( continent, zone )
 	if not ( Tokens[continent] ) then

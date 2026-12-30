@@ -51,7 +51,8 @@ local function extractNodeInformation()
 			return
 		end
 	end
-	for index, data in ipairs(nodeData) do
+	for index = 1, #mappingData do
+		local data = nodeData[index]
 		local typeInfo = typeConverstionData[index]
 		local dataType = type(data)
 		if ( typeInfo ) then
@@ -79,7 +80,7 @@ local function extractNodeInformation()
 		end
 		nodeData[index] = data
 	end
-	pcall(MergeNode, unpack(nodeData, 1, 10))
+	MergeNode(unpack(nodeData, 1, 10))
 end
 
 local function iterateOnLevel( level )
@@ -100,8 +101,41 @@ local function iterateOnLevel( level )
 end
 
 
+local function ImportZones(zones, merge)
+	for token, types in pairs(zones) do
+		local continent, zone = Gatherer.ZoneTokens.ResolveZone(token)
+		if zone and type(types) == "table" then
+			for gatherType, nodes in pairs(types) do
+				if type(nodes) == "table" then
+					for _, node in ipairs(nodes) do
+						if type(node) == "table" and not node[4] then
+							for id, detail in pairs(node) do
+								if type(detail) == "table" then
+									merge(id, gatherType, continent, zone, node[1], node[2], detail[1], detail[2], node[3], detail[3])
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
 function ImportDatabase( dataToImport, nodeMergeFunction )
 	local dbVer = dataToImport.dbVersion
+	if dbVer == 5 then
+		return ImportZones(dataToImport, nodeMergeFunction)
+	elseif dbVer == 4 then
+		for continent, zones in pairs(dataToImport) do
+			if type(continent) == "number" and type(zones) == "table" then
+				ImportZones(zones, nodeMergeFunction)
+			end
+		end
+		return
+	elseif dbVer == 2 then
+		dbVer = 3
+	end
 	local converInfo = ConversionInformation[dbVer]
 	if ( converInfo ) then
 		nodeLevel = converInfo.nodeLevel
@@ -114,7 +148,7 @@ function ImportDatabase( dataToImport, nodeMergeFunction )
 			end
 		end
 		for key, data in pairs(dataToImport) do
-			if ( type(data) == "table" ) then
+			if ( type(key) == "number" and type(data) == "table" ) then
 				traversalData[1].data = data
 				traversalData[1].key = key
 				iterateOnLevel(1)
@@ -140,14 +174,10 @@ ConversionInformation = {
 		},
 		typeConverstionData = {
 			[1] = {
+				caseSensitive = true,
 				string = (
 					function( data )
-						for k, v in pairs(Gatherer.Nodes.Names) do
-							if ( strlower(k) == strlower(data) ) then
-								return v
-							end
-						end
-						return Gatherer.Nodes.ReMappings[data] or data
+						return Gatherer.Util.GetNodeID(data) or data
 					end
 				),
 				number = (
